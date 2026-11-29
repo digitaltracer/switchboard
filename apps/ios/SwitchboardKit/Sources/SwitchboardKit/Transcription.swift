@@ -188,8 +188,9 @@ public struct SpeechGate: Sendable {
         case stop(heardSpeech: Bool)
     }
 
-    public static let quietAfterSpeech: TimeInterval = 1.8
-    public static let noSpeech: TimeInterval = 8
+    /// Long enough to stop and think mid-sentence; Done ends it sooner.
+    public static let quietAfterSpeech: TimeInterval = 10
+    public static let noSpeech: TimeInterval = 10
     public static let cap: TimeInterval = 90
     /// Speech must hold this long, so a knock doesn't count.
     static let onset: TimeInterval = 0.2

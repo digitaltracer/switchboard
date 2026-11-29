@@ -134,8 +134,8 @@ final class Voice {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(250))
                 guard let self, self.phase == .listening else { return }
-                if !self.heard.isEmpty, Date().timeIntervalSince(self.lastHeard) > 1.8 { self.stop(); return }
-                if self.heard.isEmpty, Date().timeIntervalSince(self.lastHeard) > 8 { self.stop(); return }
+                let quiet = Date().timeIntervalSince(self.lastHeard)
+                if quiet > (self.heard.isEmpty ? SpeechGate.noSpeech : SpeechGate.quietAfterSpeech) { self.stop(); return }
             }
         }
     }

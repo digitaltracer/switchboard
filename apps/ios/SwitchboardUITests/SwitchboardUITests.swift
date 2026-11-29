@@ -147,6 +147,8 @@ final class SwitchboardUITests: XCTestCase {
             XCTAssertTrue(transcript.waitForExistence(timeout: 5))
             sleep(1)
             snapshot(app, "listening")
+            // A pause only ends a listen after ten seconds; Done ends it now.
+            app.buttons["voiceDone"].tap()
             let preview = app.staticTexts["previewMessage"]
             XCTAssertTrue(preview.waitForExistence(timeout: 20), app.debugDescription)
             XCTAssertTrue(preview.label.contains("Starts a new session in \(project)"), preview.label)
@@ -319,6 +321,7 @@ final class SwitchboardUITests: XCTestCase {
         let status = app.staticTexts["transcript"]
         XCTAssertTrue(status.waitForExistence(timeout: 5))
         XCTAssertTrue(status.label.contains("Recording for OpenAI"), status.label)
+        app.buttons["voiceDone"].tap()
         let uploading = NSPredicate(format: "label CONTAINS 'Transcribing with OpenAI'")
         expectation(for: uploading, evaluatedWith: status)
         waitForExpectations(timeout: 15)

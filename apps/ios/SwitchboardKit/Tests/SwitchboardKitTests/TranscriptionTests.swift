@@ -177,14 +177,22 @@ private func run(_ gate: inout SpeechGate, _ level: Float, from: Double, to: Dou
     var gate = SpeechGate()
     #expect(run(&gate, -55, from: 0, to: 1) == nil)
     #expect(run(&gate, -20, from: 1, to: 4) == nil)
-    let (decision, at) = try #require(run(&gate, -55, from: 4, to: 8))
+    let (decision, at) = try #require(run(&gate, -55, from: 4, to: 16))
     #expect(decision == .stop(heardSpeech: true))
     #expect(abs(at - (3.9 + SpeechGate.quietAfterSpeech)) < 0.11)
 }
 
-@Test func silenceStopsAtEightSecondsWithNoSpeech() throws {
+@Test func aPauseToThinkMidSentenceDoesNotEndTheListen() {
     var gate = SpeechGate()
-    let (decision, at) = try #require(run(&gate, -60, from: 0, to: 12))
+    #expect(run(&gate, -55, from: 0, to: 1) == nil)
+    #expect(run(&gate, -20, from: 1, to: 4) == nil)
+    #expect(run(&gate, -55, from: 4, to: 13) == nil, "nine seconds of thinking")
+    #expect(run(&gate, -20, from: 13, to: 15) == nil)
+}
+
+@Test func silenceStopsAtTenSecondsWithNoSpeech() throws {
+    var gate = SpeechGate()
+    let (decision, at) = try #require(run(&gate, -60, from: 0, to: 14))
     #expect(decision == .stop(heardSpeech: false))
     #expect(abs(at - SpeechGate.noSpeech) < 0.11)
 }
@@ -215,7 +223,7 @@ private func run(_ gate: inout SpeechGate, _ level: Float, from: Double, to: Dou
     #expect(run(&talking, -40, from: 0, to: 2) == nil)
     #expect(run(&talking, -15, from: 2, to: 4) == nil)
     #expect(talking.heardSpeech)
-    let (stopped, _) = try #require(run(&talking, -40, from: 4, to: 8))
+    let (stopped, _) = try #require(run(&talking, -40, from: 4, to: 16))
     #expect(stopped == .stop(heardSpeech: true))
 }
 
