@@ -594,8 +594,8 @@ fn the_last_line_is_masked_before_it_is_cut() {
     ]
     .concat();
     let (_d, path) = log(&text);
-    let (line, read) = last_line(&path).unwrap();
-    let (line, _) = line.unwrap();
+    let (tail, read) = last_line(&path).unwrap();
+    let (line, _) = tail.line.unwrap();
     assert!(line.starts_with("xxxx") && !line.contains("ghp_"), "{line}");
     assert!(
         line.chars().count() <= MAX_LINE + 1,
@@ -620,9 +620,9 @@ fn the_last_line_is_the_first_of_the_last_thing_said_or_done() {
     ]
     .concat();
     let (_d, path) = log(&text);
-    assert_eq!(last_line(&path).unwrap().0.unwrap().0, "Ran ls");
+    assert_eq!(last_line(&path).unwrap().0.line.unwrap().0, "Ran ls");
     let (_d, empty) = log(&user("u1", json!("hello")));
-    assert_eq!(last_line(&empty).unwrap().0, None);
+    assert_eq!(last_line(&empty).unwrap().0, Tail::default());
 }
 
 #[test]
@@ -636,8 +636,8 @@ fn the_last_line_reads_only_the_end_of_a_big_log() {
     // A line still being written is left out.
     text.push_str("{\"type\":\"assistant\"");
     let (_d, path) = log(&text);
-    let (line, read) = last_line(&path).unwrap();
-    assert_eq!(line.unwrap().0, "Latest");
+    let (tail, read) = last_line(&path).unwrap();
+    assert_eq!(tail.line.unwrap().0, "Latest");
     assert!(read <= TAIL + 1, "{read}");
 }
 
@@ -674,9 +674,52 @@ fn a_message_from_another_terminal_shows_who_sent_it() {
         "an empty or unclosed one shows nothing"
     );
     assert_eq!(
-        last_line(&path).unwrap().0,
+        last_line(&path).unwrap().0.line,
         None,
         "it isn't the agent's own line"
+    );
+}
+
+#[test]
+fn the_tail_names_the_model_of_the_last_reply() {
+    let reply = |model: &str| {
+        line(
+            json!({"type": "assistant", "uuid": "a", "isSidechain": false,
+                    "message": {"role": "assistant", "model": model,
+                                "content": [{"type": "text", "text": "ok"}]}}),
+        )
+    };
+    let text = [
+        reply("claude-sonnet-5-5"),
+        reply("claude-opus-5-5"),
+        reply("<synthetic>"),
+        user("u1", json!("next")),
+    ]
+    .concat();
+    let (_d, path) = log(&text);
+    assert_eq!(
+        last_line(&path).unwrap().0.model.as_deref(),
+        Some("claude-opus-5-5"),
+        "the latest real reply, after a /model switch, skipping Claude's own placeholder"
+    );
+    let codex = [
+        line(json!({"type": "turn_context", "payload": {"model": "gpt-5.5-codex", "cwd": "/w"}})),
+        line(
+            json!({"type": "response_item", "payload": {"type": "message", "role": "assistant",
+                    "content": [{"type": "output_text", "text": "done"}]}}),
+        ),
+    ]
+    .concat();
+    let (_d, path) = log(&codex);
+    assert_eq!(
+        last_line(&path).unwrap().0.model.as_deref(),
+        Some("gpt-5.5-codex")
+    );
+    let (_d, path) = log(&reply("claude opus; rm -rf"));
+    assert_eq!(
+        last_line(&path).unwrap().0.model,
+        None,
+        "only an id's characters"
     );
 }
 

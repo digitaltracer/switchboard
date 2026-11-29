@@ -456,6 +456,9 @@ pub struct AgentActivity {
     /// When the line was written, as the log says it.
     #[serde(default)]
     pub at: Option<String>,
+    /// The model of its last reply, as its log names it, e.g. `claude-opus-5-5`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 impl AgentSummary {

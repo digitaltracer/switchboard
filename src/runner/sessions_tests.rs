@@ -931,7 +931,8 @@ async fn activity_gives_each_agent_its_last_line() {
     let folder = r.dir.path().join("claude-projects/-Users-me-mono1");
     std::fs::create_dir_all(&folder).unwrap();
     let said = json!({"type": "assistant", "uuid": "a1", "timestamp": "2026-11-07T09:00:00Z",
-                      "message": {"content": [{"type": "text", "text": "Tests pass.\nAll of them."}]}});
+                      "message": {"model": "claude-opus-5-5",
+                                  "content": [{"type": "text", "text": "Tests pass.\nAll of them."}]}});
     std::fs::write(
         folder.join(format!("{CLAUDE_SESSION}.jsonl")),
         format!("{said}\n"),
@@ -943,6 +944,7 @@ async fn activity_gives_each_agent_its_last_line() {
     // Both fake servers report the same session, so both find the log.
     assert_eq!(list[0].line.as_deref(), Some("Tests pass."));
     assert_eq!(list[0].at.as_deref(), Some("2026-11-07T09:00:00Z"));
+    assert_eq!(list[0].model.as_deref(), Some("claude-opus-5-5"));
     assert_eq!(list[0].session_id, None);
 }
 

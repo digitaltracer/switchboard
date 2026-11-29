@@ -346,7 +346,7 @@ impl Sessions {
                 let owned = task
                     .filter(|s| server.is_none() || s.herdr_session == server)
                     .cloned();
-                let line = match info.kind.as_deref() {
+                let tail = match info.kind.as_deref() {
                     Some("claude" | "codex") => match self.log_for(&srv, owned, info).await {
                         Ok(found) => {
                             logs.insert(found.log.clone());
@@ -360,12 +360,13 @@ impl Sessions {
                     },
                     _ => None,
                 };
-                let (line, at) = line.unzip();
+                let (line, at) = tail.as_ref().and_then(|t| t.line.clone()).unzip();
                 out.push(crate::proto::AgentActivity {
                     name,
                     session_id: task.map(|s| s.session_id.clone()),
                     line,
                     at: at.flatten(),
+                    model: tail.and_then(|t| t.model),
                 });
             }
         }

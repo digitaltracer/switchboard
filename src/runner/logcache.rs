@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use super::logwatch::{self, Found, Switch};
-use super::transcript::{self, LastLine};
+use super::transcript::{self, Tail};
 use crate::proto::TranscriptItem;
 
 /// How long an entry is trusted before a full search checks it again.
@@ -93,7 +93,7 @@ pub struct LogCache {
     entries: Mutex<HashMap<Key, Entry>>,
     headers: transcript::CodexHeaders,
     /// Each log's last line, by the log's stamp when it was read.
-    lines: Mutex<HashMap<PathBuf, (Stamp, Option<LastLine>)>>,
+    lines: Mutex<HashMap<PathBuf, (Stamp, Tail)>>,
     /// Each log's queue as of an offset, so the next page plays only what came after it.
     queues: Mutex<HashMap<PathBuf, Queue>>,
     searches: AtomicU64,
@@ -315,23 +315,27 @@ impl LogCache {
         call
     }
 
-    /// `log`'s last line, read again only when the log changed.
-    pub fn last_line(&self, log: &Path) -> Option<LastLine> {
+    /// `log`'s last line and model, read again only when the log changed.
+    pub fn last_line(&self, log: &Path) -> Option<Tail> {
         let before = Stamp::of(log)?;
-        if let Some((stamp, line)) = self.lines.lock().unwrap().get(log)
-            && *stamp == before
-        {
-            return line.clone();
-        }
-        let (line, read) = transcript::last_line(log).ok()?;
+        let earlier = match self.lines.lock().unwrap().get(log) {
+            Some((stamp, tail)) if *stamp == before => return Some(tail.clone()),
+            Some((_, tail)) => tail.model.clone(),
+            None => None,
+        };
+        let (mut tail, read) = transcript::last_line(log).ok()?;
         self.bytes.fetch_add(read, Ordering::Relaxed);
+        // A long turn can push the line naming its model out of the tail; the one read before holds.
+        if tail.model.is_none() {
+            tail.model = earlier;
+        }
         if Stamp::of(log) == Some(before) {
             self.lines
                 .lock()
                 .unwrap()
-                .insert(log.to_owned(), (before, line.clone()));
+                .insert(log.to_owned(), (before, tail.clone()));
         }
-        line
+        Some(tail)
     }
 
     /// The messages waiting in `log`'s queue as of `end`, a page's end.

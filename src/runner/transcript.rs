@@ -322,10 +322,17 @@ pub fn queued_items(queue: &[Waiting]) -> Vec<TranscriptItem> {
 /// A log's last line and when it was written.
 pub type LastLine = (String, Option<String>);
 
+/// What a phone's lists show of a log: its last line, and the model of the last reply.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Tail {
+    pub line: Option<LastLine>,
+    pub model: Option<String>,
+}
+
 /// The first line of the last thing the agent said or did, as a phone's tile shows it, with
-/// when it was written, from the last `TAIL` bytes. Masked on the whole text before it's cut.
-/// Also the bytes read.
-pub fn last_line(path: &Path) -> io::Result<(Option<LastLine>, u64)> {
+/// when it was written, and the model that wrote the last reply, from the last `TAIL` bytes.
+/// Masked on the whole text before it's cut. Also the bytes read.
+pub fn last_line(path: &Path) -> io::Result<(Tail, u64)> {
     let mut file = File::open(path)?;
     let len = file.metadata()?.len();
     let lo = len.saturating_sub(TAIL);
@@ -343,6 +350,7 @@ pub fn last_line(path: &Path) -> io::Result<(Option<LastLine>, u64)> {
     // A last line still being written is left out.
     let end = buf.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
     let body = buf.get(first..end.max(first)).unwrap_or_default();
+    let model = last_model(body);
     let p = page(from + first as u64, from + end as u64, body);
     let last = p
         .items
@@ -354,7 +362,26 @@ pub fn last_line(path: &Path) -> io::Result<(Option<LastLine>, u64)> {
         let line = text.lines().find(|l| !l.trim().is_empty())?;
         Some((clip_chars(line, MAX_LINE), i.at))
     });
-    Ok((line, read))
+    Ok((Tail { line, model }, read))
+}
+
+/// The model of the last reply: `message.model` on a Claude assistant line, `payload.model` on
+/// a Codex `turn_context` line. Only an id's characters pass; Claude's `<synthetic>` doesn't.
+fn last_model(body: &[u8]) -> Option<String> {
+    body.split(|&b| b == b'\n').rev().find_map(|line| {
+        let v: Value = serde_json::from_slice(line).ok()?;
+        let model = match v["type"].as_str()? {
+            "assistant" => v["message"]["model"].as_str()?,
+            "turn_context" => v["payload"]["model"].as_str()?,
+            _ => return None,
+        };
+        let id = !model.is_empty()
+            && model.len() <= 64
+            && model
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-._:[]/".contains(c));
+        id.then(|| model.to_owned())
+    })
 }
 
 /// At most `max` characters, ending in "…" when cut.
