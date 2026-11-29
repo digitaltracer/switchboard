@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -30,6 +31,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.digitaltracer.switchboard.core.AgentSpace
+import com.digitaltracer.switchboard.core.AgentTag
+import com.digitaltracer.switchboard.core.agentKind
 import com.digitaltracer.switchboard.core.HerdrSession
 import com.digitaltracer.switchboard.core.agentStatus
 import com.digitaltracer.switchboard.core.isNamed
@@ -157,6 +160,8 @@ fun SpaceScreen(model: AppModel, voice: Voice, key: AgentSpace.Key) {
     var starting by remember(key) { mutableStateOf(false) }
     // One request id per name tried, so a retry after a lost answer is the same request.
     val renameIds = remember(key) { mutableMapOf<String, String>() }
+    // Once on opening, for each agent's model.
+    LaunchedEffect(key) { model.refreshAgents(activity = true) }
     LaunchedEffect(key, model.wakes, model.foreground) {
         while (model.foreground) {
             model.refreshAgents()
@@ -238,6 +243,14 @@ private fun AgentRow(model: AppModel, a: HerdrSession.Agent, first: Boolean) = R
         subtitleColor = if (status.glyph == Glyph.Need) palette.warn else null, dim = a.isEnded, first = first,
         onClick = a.route?.let { r -> { model.path.add(r) } }, onLongClick = longPress,
         leading = { StatusGlyph(if (a.isEnded) Glyph.End else status.glyph) },
-        trailing = if (a.route != null) ({ Chevron() }) else null,
+        trailing = if (a.route != null) {
+            {
+                AgentTag.text(model.tileLines?.model(a), a.agentKind)?.let { AgentTagChip(it) }
+                Spacer(Modifier.width(10.dp))
+                Chevron()
+            }
+        } else {
+            null
+        },
     )
 }

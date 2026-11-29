@@ -144,6 +144,19 @@ private fun spin(): Float {
 }
 
 /** Where an agent lives: the Herdr app or a Herdr terminal, by shape as well as word. */
+/** Which model an agent runs, or which agent it is, in the same shape as [WhereTag]. */
+@Composable
+fun AgentTagChip(text: String) {
+    Box(
+        Modifier.height(22.dp).clip(RoundedCornerShape(7.dp)).background(palette.sf)
+            .border(1.dp, palette.line, RoundedCornerShape(7.dp)).padding(horizontal = 8.dp)
+            .semantics { contentDescription = "Runs $text" }.testTag("agentTag"),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, style = Type.meta.copy(fontWeight = FontWeight.Medium), color = palette.sub, maxLines = 1)
+    }
+}
+
 @Composable
 fun WhereTag(backend: String) {
     val app = backend == "hc"

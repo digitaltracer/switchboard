@@ -54,4 +54,33 @@ class ActivityTest {
         assertFalse(pacer.due("a", 30_999))
         assertTrue(pacer.due("a", 31_000))
     }
+
+    @Test
+    fun anAgentsTagIsItsModelsShortNameOrWhichAgentItIs() {
+        assertEquals("Opus 5.5", AgentTag.short("claude-opus-5-5"))
+        assertEquals("Sonnet 4.5", AgentTag.short("claude-sonnet-4-5-20250929"))
+        assertEquals("Haiku 3.5", AgentTag.short("claude-3-5-haiku-20241022"))
+        assertEquals("Opus 4.6", AgentTag.short("claude-opus-4-6[1m]"))
+        assertEquals("GPT-5.5 Codex", AgentTag.short("gpt-5.5-codex"))
+        assertEquals("GPT-6.2 Astra", AgentTag.short("gpt-6.2-astra"))
+        assertEquals("o3", AgentTag.short("o3"))
+        assertEquals("Claude", AgentTag.text(null, "claude"))
+        assertEquals("Codex", AgentTag.text(null, "codex"))
+        assertNull(AgentTag.text(null, "zsh"))
+        assertEquals("Haiku 5.5", AgentTag.text("claude-haiku-5-5", "claude"))
+    }
+
+    @Test
+    fun theModelComesWithTheActivity() {
+        val list: Agents = json.decodeFromString("""
+            {"agents": [], "ended": [],
+             "activity": [{"machine_id":"mac","name":"hc/search","line":"Ran ls","model":"claude-opus-5-5"},
+                          {"machine_id":"mac","name":"sb-1","session_id":"1","model":"gpt-5.5-codex"}],
+             "activity_machines": ["mac"]}
+        """)
+        val lines = TileLines.of(list)!!
+        assertEquals("claude-opus-5-5", lines.model(HerdrSession.Agent.Live(live("hc/search"))))
+        assertEquals("gpt-5.5-codex", lines.model(HerdrSession.Agent.Task(session("1"))))
+        assertNull(lines.model(HerdrSession.Agent.Live(live("hc/other"))))
+    }
 }
