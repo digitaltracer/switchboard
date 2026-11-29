@@ -37,14 +37,45 @@ private func session(_ id: String, project: String, lifecycle: String = "running
     #expect(r.options[0].verb == "Send to kraft-9f3c")
 }
 
-@Test func whenTheHubWouldAskNothingIsSuggestedAndTheContextComesFirst() throws {
+@Test func whenTheHubWouldAskThePageYouTypedOnIsPicked() throws {
     let preview: Schemas.MessagePreview = try decode(
         #"{"outcome":"choose_project","message":"Which project?","options":[{"label":"kraft","project_id":"kraft"},{"label":"niti","project_id":"niti"}]}"#
     )
     let context = Schemas.TargetView.agent(machine: "mac", name: "mono1/claude")
     let r = RouteOptions.build(preview: preview, sessions: [], context: context)
-    #expect(r.suggested == nil)
     #expect(r.options.map(\.title) == ["Continue mono1/claude", "New task in kraft", "New task in niti"])
+    #expect(r.suggested == r.options[0].id)
+    // From Home the hub has to ask, so nothing is picked.
+    #expect(RouteOptions.build(preview: preview, sessions: [], context: nil).suggested == nil)
+}
+
+@Test func onASessionsPageItComesFirstAndAnotherIsASwitch() throws {
+    let sessions = [try session("9f3c", project: "kraft"), try session("1a2b", project: "kraft")]
+    let here = Schemas.TargetView.session(sessions[0])
+    // The message named a project: the new task is offered, never first.
+    let start: Schemas.MessagePreview = try decode(
+        #"{"outcome":"start","message":"Starts a new session in kraft on mac.","project_id":"kraft","machine_id":"mac","options":[]}"#
+    )
+    let r = RouteOptions.build(preview: start, sessions: sessions, context: here)
+    #expect(r.options.map(\.title) == ["Continue kraft-9f3c", "New task in kraft", "Switch to kraft-1a2b"])
+    #expect(r.suggested == "send:9f3c")
+    #expect(r.options[0].action == .send(here) && r.options[0].verb == "Send to kraft-9f3c")
+    #expect(r.options[1].action == .asPreviewed, "picking the hub's choice sends as it previewed")
+    #expect(r.options[2].verb == "Switch to kraft-1a2b and send")
+    // The message named another session: you stay where you are unless you pick the switch.
+    let other: Schemas.MessagePreview = try decode(
+        #"{"outcome":"send","message":"Sends to kraft-1a2b.","target":{"kind":"session","session_id":"1a2b","machine_id":"mac","label":"kraft-1a2b"},"options":[]}"#
+    )
+    let s = RouteOptions.build(preview: other, sessions: sessions, context: here)
+    #expect(s.options.map(\.title) == ["Continue kraft-9f3c", "Switch to kraft-1a2b", "New task in kraft"])
+    #expect(s.suggested == "send:9f3c")
+    // The hub agrees with the page: sent as previewed.
+    let same: Schemas.MessagePreview = try decode(
+        #"{"outcome":"send","message":"Sends to kraft-9f3c.","target":{"kind":"session","session_id":"9f3c","machine_id":"mac","label":"kraft-9f3c"},"options":[]}"#
+    )
+    let t = RouteOptions.build(preview: same, sessions: sessions, context: here)
+    #expect(t.options.map(\.title) == ["Continue kraft-9f3c", "New task in kraft"])
+    #expect(t.options[0].action == .asPreviewed)
 }
 
 @Test func aNewTaskCanBeAddedWhenTheHubWouldContinueAnAgent() throws {
