@@ -52,3 +52,28 @@ private let withActivity = """
     #expect(at("a", 29) == false)
     #expect(at("a", 30) == true)
 }
+
+@Test func anAgentsTagIsItsModelsShortNameOrWhichAgentItIs() {
+    #expect(AgentTag.short("claude-opus-5-5") == "Opus 5.5")
+    #expect(AgentTag.short("claude-sonnet-4-5-20250929") == "Sonnet 4.5")
+    #expect(AgentTag.short("claude-3-5-haiku-20241022") == "Haiku 3.5")
+    #expect(AgentTag.short("claude-opus-4-6[1m]") == "Opus 4.6")
+    #expect(AgentTag.short("gpt-5.5-codex") == "GPT-5.5 Codex")
+    #expect(AgentTag.short("gpt-6.2-astra") == "GPT-6.2 Astra")
+    #expect(AgentTag.short("o3") == "o3")
+    #expect(AgentTag.text(model: nil, kind: "claude") == "Claude")
+    #expect(AgentTag.text(model: nil, kind: "codex") == "Codex")
+    #expect(AgentTag.text(model: nil, kind: "zsh") == nil)
+    #expect(AgentTag.text(model: "claude-haiku-5-5", kind: "claude") == "Haiku 5.5")
+}
+
+@Test func theModelComesWithTheActivity() throws {
+    let list: Schemas.Agents = try JSONDecoder().decode(Schemas.Agents.self, from: Data(#"""
+    {"agents":[{"machine_id":"mac","name":"hc/search","agent_status":"working","kind":"claude"}],
+     "activity":[{"machine_id":"mac","name":"hc/search","line":"Ran ls","model":"claude-opus-5-5"},
+                 {"machine_id":"mac","name":"sb-1","session_id":"s1","model":"gpt-5.5-codex"}],
+     "activity_machines":["mac"]}
+    """#.utf8))
+    let lines = try #require(TileLines(list))
+    #expect(lines.model(for: .live(list.agents[0])) == "claude-opus-5-5")
+}

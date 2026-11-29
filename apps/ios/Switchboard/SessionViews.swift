@@ -242,6 +242,8 @@ struct SpacePage: View {
                 }
             }
         }
+        // Once on opening, for each agent's model.
+        .task { await model.refreshAgents(activity: true) }
         .task(id: model.followKey) {
             while model.followKey != nil, !Task.isCancelled {
                 await model.refreshAgents()
@@ -268,7 +270,16 @@ struct SpacePage: View {
                 subtitleColor: status.glyph == .need ? Ink.warn : Ink.sub, dim: a.isEnded, first: first) {
                 StatusGlyph(glyph: a.isEnded ? .end : status.glyph)
             } trailing: {
-                if case .ended = a { EmptyView() } else { Chevron() }
+                if case .ended = a {
+                    EmptyView()
+                } else {
+                    HStack(spacing: 10) {
+                        if let tag = AgentTag.text(model: model.tileLines?.model(for: a), kind: a.agentKind) {
+                            AgentTagView(text: tag)
+                        }
+                        Chevron()
+                    }
+                }
             }
         }
         .buttonStyle(.plain)

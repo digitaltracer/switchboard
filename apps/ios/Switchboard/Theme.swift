@@ -171,6 +171,25 @@ struct StatusGlyph: View {
 }
 
 /// Where an agent lives: the Herdr app or a Herdr terminal, by shape as well as word.
+/// Which model an agent runs, or which agent it is, in the same shape as `WhereTag`.
+struct AgentTagView: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(Face.geist(12, .medium, relativeTo: .caption))
+            .foregroundStyle(Ink.sub)
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .frame(height: 22)
+            .background(Ink.sf, in: RoundedRectangle(cornerRadius: 7))
+            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Ink.line))
+            .fixedSize()
+            .accessibilityLabel("Runs \(text)")
+            .accessibilityIdentifier("agentTag")
+    }
+}
+
 struct WhereTag: View {
     let backend: String
 
