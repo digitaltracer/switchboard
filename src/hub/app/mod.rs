@@ -915,6 +915,7 @@ pub async fn list_agents(
                     session_id: a.session_id,
                     line: a.line,
                     at: a.at,
+                    model: a.model,
                 })
                 .collect();
             (entries, machines)

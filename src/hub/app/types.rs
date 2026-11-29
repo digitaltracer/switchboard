@@ -1162,6 +1162,11 @@ pub struct AgentActivityView {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub at: Option<String>,
+    /// The model of its last reply as its log names it, e.g. `claude-opus-5-5` or
+    /// `gpt-5.5-codex`. Absent before its first reply and from an older hub or runner.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub model: Option<String>,
 }
 
 /// An agent that has left its pane. Sessions Switchboard started keep their own records.

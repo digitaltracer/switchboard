@@ -2785,6 +2785,10 @@
           "at": {
             "type": "string",
             "description": "When the line was written, as an RFC 3339 time from the agent's log."
+          },
+          "model": {
+            "type": "string",
+            "description": "The model of its last reply as its log names it, e.g. `claude-opus-5-5` or\n`gpt-5.5-codex`. Absent before its first reply and from an older hub or runner."
           }
         }
       },
