@@ -1,0 +1,71 @@
+
+ ▐▛███▛█   Claude Code v2.1.332
+▝▜██████▀  Sonnet 5.5 · Claude Ultra
+ ▝▝   ▝▝   ~/repo · /rc
+
+
+❯ Use the AskUserQuestion tool once with two single-select questions in one call: 'Pick a size' (header 'Size') options Small, Large; 'Pick a drink' (header 'Drink') options Tea, Coffee. Do nothing else.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☒ Size  ☒ Drink  ✔ Submit  →
+
+Review your answers
+
+ ● Pick a size
+   → Small
+ ● Pick a drink
+   → Tea
+
+  1. Submit answers
+❯ 2. Cancel

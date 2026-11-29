@@ -81,3 +81,24 @@ What the keys did:
   above", which takes notes typed after Tab.
 - `-c 'projects={"<folder>"={trust_level="trusted"}}'` skips the folder prompt for one run and saves
   nothing; the dotted form of the same key does not.
+
+## `claude-2.1.332/` (Claude Code 2.1.332, `--permission-mode default`), taken 2026-11-29
+
+Started through `terminal.run` with a `size`, since the core's headless default (200 by 120) is
+taller than any pane. The owner's Herdr app terminals were 401 by 72.
+
+| File | Size | Screen |
+|---|---|---|
+| `question-preview` | 401×72 | options with a `preview`: a narrow option column, the selected option's preview boxed to its right from row 1 down, `Notes: press n to add notes`, an unnumbered `Chat about this`, footer `… · n to add notes · Esc to cancel` |
+| `question-preview-100`, `-down` | 100×40 | the same; after one `down` the box shows option 2's preview |
+| `question-preview-long-labels`, `-down` | 401×72 | labels wrap onto indented lines beside the box; the preview holds its own `1. Account` lines |
+| `question-preview-group` | 401×72 | a group whose first question has previews; footer adds `Tab to switch questions` |
+| `question-long` | 401×72 | four long options, each description on one line |
+| `question-long-80x30` | 80×30 | descriptions wrap to six lines; the tab row and question scroll out of sight, `↑ 4 more lines` above the footer |
+| `question-long-80x24` | 80×24 | rows 1 and 2, and the marker on 1, out of sight (`↑ 22 more lines`); moving the selection doesn't scroll |
+| `question-group-review`, `-down` | 401×72 | a group's review: no `Ready to submit your answers?` line any more; the last answer sits right above the rows |
+
+What the keys did: `up`/`down` move the marker and the preview box follows; Enter answered the
+selected option (`→ Tabbed layout with horizontal tabs across the top of the screen`). `n` opens
+notes, a free-text field, so it's never sent. The pending AskUserQuestion was in the session log
+for one run and not yet for another, so the screen stays the source.

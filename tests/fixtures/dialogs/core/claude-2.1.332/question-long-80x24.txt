@@ -1,0 +1,24 @@
+     configured upfront and nothing taught them how the product works.
+  3. Interactive demo mode that lets people explore sample sessions before
+     connecting a real install
+     New users land in a sandbox filled with realistic fake sessions, alerts,
+     and approvals, so they can try tapping options and answering prompts before
+     connecting anything. A persistent banner offers to pair a real install
+     whenever they are ready. This shows the product's value immediately and
+     suits curious evaluators. However, it requires building and maintaining a
+     separate simulated data layer, and some users may confuse demo content with
+     real activity or never bother to complete the actual pairing step.
+  4. Adaptive checklist on the home screen that tracks setup progress and lets
+     users finish in any order
+     After a brief welcome, users arrive at the home screen with a visible
+     checklist: pair the hub, enable notifications, follow a session, and send a
+     test message. Items can be completed in any order and the checklist
+     disappears once finished. This respects different experience levels while
+     still nudging toward full setup. The trade-off is a more complex
+     implementation with progress state to persist, and a half-empty home screen
+     that may feel unfinished or cluttered to people who ignore the list.
+  5. Type something.
+────────────────────────────────────────────────────────────────────────────────
+  6. Chat about this
+ ↑ 22 more lines
+Enter to select · ↑/↓ to navigate · Esc to cancel

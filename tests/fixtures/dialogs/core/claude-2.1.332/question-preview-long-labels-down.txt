@@ -1,0 +1,72 @@
+
+ ▐▛███▛█   Claude Code v2.1.332
+▝▜██████▀  Sonnet 5.5 · Claude Ultra
+ ▝▝   ▝▝   ~/repo · /rc
+
+
+❯ Call the AskUserQuestion tool exactly once, right now, with one single-select question: 'Which settings screen layout should I build?' Give it 4 options. Each label must be 9 to 12 words long. Each option needs a description of one sentence and a preview field holding a 12-line ASCII mockup whose lines include numbered items like '1. Account' and '2. Notifications'. Do nothing else before or
+  after.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ☐ Layout
+
+Which settings screen layout should I build?
+
+  1. Single scrolling page        ┌──────────────────────────────────────────┐
+    with grouped sections and     │ +----------------------------+           │
+    clear headings throughout     │ | Settings                   |           │
+  2. Master-detail list with      │ +----------------------------+           │
+    categories on the left and    │ | [1. Account][2. Notifs]... |           │
+    details on right              │ +----------------------------+           │
+❯ 3. Tabbed layout with           │ | 1. Account                 |           │
+    horizontal tabs across the    │ |    Name: ______________    |           │
+    top of the screen             │ |    Email: _____________    |           │
+  4. Searchable drill-down        │ |    Password  [Change]      |           │
+    list that opens a separate    │ |                            |           │
+    subpage for each category     │ |    [Save]                  |           │
+                                  │ | 2. Notifications (tab)     |           │
+                                  │ +----------------------------+           │
+                                  └──────────────────────────────────────────┘
+
+                                  Notes: press n to add notes
+
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Chat about this
+
+Enter to select · ↑/↓ to navigate · n to add notes · Esc to cancel

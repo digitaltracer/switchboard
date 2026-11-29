@@ -1,0 +1,72 @@
+
+ ▐▛███▛█   Claude Code v2.1.332
+▝▜██████▀  Sonnet 5.5 · Claude Ultra
+ ▝▝   ▝▝   ~/repo · /rc
+
+
+❯ Call the AskUserQuestion tool exactly once, right now, with one single-select question: 'Which lock-screen card design do you prefer?' Give it 3 options with short labels, a one-sentence description each, and a preview field on every option holding a 14-line ASCII-art mockup of the card. Do nothing else before or after.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ☐ Card design
+
+Which lock-screen card design do you prefer?
+
+❯ 1. Needs-you headline           ┌──────────────────────────────────────────┐
+  2. Session stack                │ ┌──────────────────────────────┐         │
+  3. Single focus                 │ │ ● SWITCHBOARD          9:41  │         │
+                                  │ │                              │         │
+                                  │ │  2 need you                  │         │
+                                  │ │  ──────────────────────      │         │
+                                  │ │  ▸ api-refactor              │         │
+                                  │ │    Approve running tests?    │         │
+                                  │ │  ▸ ios-build                 │         │
+                                  │ │    Pick: staging / prod      │         │
+                                  │ │                              │         │
+                                  │ │  3 running  ·  1 idle        │         │
+                                  │ │                              │         │
+                                  │ │  [ Approve ]   [ Open ]      │         │
+                                  │ │                              │         │
+                                  │ └──────────────────────────────┘         │
+                                  └──────────────────────────────────────────┘
+
+                                  Notes: press n to add notes
+
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Chat about this
+
+Enter to select · ↑/↓ to navigate · n to add notes · Esc to cancel

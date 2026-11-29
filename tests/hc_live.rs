@@ -609,6 +609,73 @@ async fn an_outside_claude_on_core_has_a_group_of_questions_answered_one_by_one(
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_outside_claude_on_core_has_a_question_with_previews_answered() {
+    if !enabled("claude") {
+        eprintln!("skipped: SWITCHBOARD_LIVE_HC=1 with claude in SWITCHBOARD_LIVE_AGENTS");
+        return;
+    }
+    let _claude_json = CLAUDE_JSON.lock().await;
+    let claude_json = home().join(".claude.json");
+    let l = live(PathBuf::from("/nonexistent/claude.json")).await;
+    let (_repo_dir, repo) = scratch_repo();
+    let mut doc: Value =
+        serde_json::from_str(&std::fs::read_to_string(&claude_json).unwrap()).unwrap();
+    doc["projects"][repo.to_string_lossy().as_ref()] = json!({ "hasTrustDialogAccepted": true });
+    std::fs::write(&claude_json, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+    let outcome = std::panic::AssertUnwindSafe(async {
+        let claude = switchboard::runner::find_bin("claude", &home()).unwrap();
+        let t = l
+            .core
+            .client()
+            .run(&RunParams {
+                argv: vec![
+                    claude.to_string_lossy().into_owned(),
+                    "--permission-mode".into(),
+                    "default".into(),
+                ],
+                cwd: repo.to_string_lossy().into_owned(),
+                name: "previewer".into(),
+                no_parent: true,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let agent = "hc/previewer";
+        wait_until("listed idle", || {
+            l.core.facts().is_some_and(|f| {
+                f.iter()
+                    .any(|f| f.target == t.address && f.status == Status::Idle)
+            })
+        })
+        .await;
+        let sent = l
+            .sessions
+            .handle(Op::PromptAgent {
+                agent: agent.into(),
+                text: "Use the AskUserQuestion tool once with one single-select question \
+                       'Pick a card' and three options labelled Alpha, Beta and Gamma. Give \
+                       each a one-sentence description and a preview field holding an \
+                       8-line ASCII-art mockup of a card. Do nothing else."
+                    .into(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(sent["outcome"], "sent", "{sent}");
+        // The box beside the options redraws as the selection moves; the answer still lands.
+        l.pick_each(agent, &["Beta"]).await;
+        l.wait_for_screen(agent, &["Pick a card → Beta"]).await;
+        l.core.client().kill(&t.address).await.unwrap();
+    })
+    .catch_unwind()
+    .await;
+    drop(l.core_process);
+    remove_trust_key(&claude_json, &repo);
+    if let Err(panic) = outcome {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_outside_codex_on_core_has_a_group_of_questions_answered_one_by_one() {
     if !enabled("codex") {
         eprintln!("skipped: SWITCHBOARD_LIVE_HC=1 with codex in SWITCHBOARD_LIVE_AGENTS");

@@ -1,0 +1,30 @@
+❯ 1. Phone-first hero with live lock-screen mockup and scrolling feature story
+     A full-height hero centers an animated iPhone lock screen showing 'X needs
+     you · N running · M idle' with real session cards. Below, a scroll-driven
+     story walks through approving, answering, and following agents from your
+     pocket. Dark, cinematic palette, large type, and a single install call to
+     action pinned top-right throughout.
+  2. Split-screen hero pairing terminal agents on left, phone alerts right
+     The hero divides in two: the left shows a terminal with coding agents
+     running and streaming output, the right shows the matching phone
+     notifications arriving in sync. A connecting animated line links them.
+     Beneath, a compact three-step explainer covers install, link your phone,
+     and walk away. Clean light theme, monospace accents, and a prominent
+     download button.
+  3. Minimal editorial page with big headline and architecture diagram
+     A restrained, typographic layout opens with one bold headline and a short
+     paragraph, no device imagery. A clear diagram follows, plainly explaining
+     the hub, runner, and relay and what survives a crash. Then come short
+     sections on privacy, one owner per install, and iOS and Android parity.
+     Generous whitespace, serif headings, and a quiet footer.
+  4. Interactive demo page where visitors tap through a simulated agent session
+     The page opens with a working simulated phone where visitors tap to approve
+     a permission request, choose an option, and send a reply to a pretend
+     agent. Side captions explain each step as it happens. Below sit a feature
+     grid, platform badges for TestFlight and Play, and a FAQ. Playful, colorful
+     styling with smooth micro-animations and a sticky install bar.
+  5. Type something.
+────────────────────────────────────────────────────────────────────────────────
+  6. Chat about this
+ ↑ 4 more lines
+Enter to select · ↑/↓ to navigate · Esc to cancel

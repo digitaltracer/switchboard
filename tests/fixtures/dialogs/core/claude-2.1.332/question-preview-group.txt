@@ -1,0 +1,72 @@
+
+ ▐▛███▛█   Claude Code v2.1.332
+▝▜██████▀  Sonnet 5.5 · Claude Ultra
+ ▝▝   ▝▝   ~/repo · /rc
+
+
+❯ Call the AskUserQuestion tool exactly once, right now, with two questions in the same call. Question 1: 'Which database should the hub use?' with 3 single-select options, each with a preview field holding a 10-line code sample. Question 2: 'Which of these extras do you want?' multiSelect true with 4 short options. Do nothing else before or after.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☐ Database  ☐ Extras  ✔ Submit  →
+
+Which database should the hub use?
+
+❯ 1. SQLite                       ┌─────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+  2. Postgres                     │ import Database from 'better-sqlite3';                                                                  │
+  3. JSON files                   │                                                                                                         │
+                                  │ const db = new Database('hub.db');                                                                      │
+                                  │ db.pragma('journal_mode = WAL');                                                                        │
+                                  │ db.exec(CREATE TABLE IF NOT EXISTS sessions (   id TEXT PRIMARY KEY,   state TEXT NOT NULL ));          │
+                                  │ const put = db.prepare('INSERT OR REPLACE INTO sessions VALUES (?, ?)');                                │
+                                  │ put.run('s1', 'running');                                                                               │
+                                  │ console.log(db.prepare('SELECT * FROM sessions').all());                                                │
+                                  └─────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+
+                                  Notes: press n to add notes
+
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Chat about this
+
+Enter to select · ↑/↓ to navigate · n to add notes · Tab to switch questions · Esc to cancel

@@ -94,7 +94,18 @@ pub struct Rows<'a> {
 /// The numbered rows directly above `footer`, ending at row 1 and numbered without gaps, with
 /// exactly one selected. Anything else between rows (descriptions, wraps, rules) is skipped.
 pub fn rows<'a>(lines: &[&'a str], footer: usize, marker: char) -> Option<Rows<'a>> {
-    let floor = footer.saturating_sub(SPAN);
+    rows_within(lines, footer, marker, SPAN, MAX_GAP)
+}
+
+/// As `rows`, for a layer whose anchors allow a taller dialog or longer descriptions.
+pub fn rows_within<'a>(
+    lines: &[&'a str],
+    footer: usize,
+    marker: char,
+    span: usize,
+    max_gap: usize,
+) -> Option<Rows<'a>> {
+    let floor = footer.saturating_sub(span);
     let mut found: Vec<(u32, &str, bool)> = Vec::new();
     let mut gap = 0;
     let mut first = None;
@@ -114,7 +125,7 @@ pub fn rows<'a>(lines: &[&'a str], footer: usize, marker: char) -> Option<Rows<'
             }
             None => {
                 gap += 1;
-                if gap > MAX_GAP {
+                if gap > max_gap {
                     return None;
                 }
             }

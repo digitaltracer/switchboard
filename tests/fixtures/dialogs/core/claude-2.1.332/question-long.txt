@@ -1,0 +1,72 @@
+
+ ▐▛███▛█   Claude Code v2.1.332
+▝▜██████▀  Sonnet 5.5 · Claude Ultra
+ ▝▝   ▝▝   ~/repo · /rc
+
+
+❯ Call the AskUserQuestion tool exactly once, right now, with one single-select question: 'Which landing page layout should I build for the Switchboard marketing site?' Give it 4 options. Each option label must be 8 to 12 words long, and each option description must be about 60 words describing the design in detail. Do nothing else before or after.
+  ⎿  Invalid tool parameters
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ☐ Layout
+
+Which landing page layout should I build for the Switchboard marketing site?
+
+❯ 1. Full-bleed hero with live phone demo and scrolling feature sections
+     A full-screen hero shows an animated iPhone lock screen mockup with a live 'needs you' card, headline above, and a single install button. Below it, vertically scrolling sections each pin one feature beside a looping phone clip: answering from the phone, session status, and relay. Ends with install steps and a footer.
+  2. Minimal editorial single column with large type and crisp screenshots
+     A calm, text-first page using oversized serif headlines, generous whitespace, and a narrow reading column. Short paragraphs explain what the hub, runner, and relay do, interleaved with crisp full-width screenshots of the iOS and Android apps. Dark and light themes switch automatically. A quiet install call-to-action repeats at the top and bottom.
+  3. Bento grid showcasing every capability in tiles with hover interactions
+     A hero headline sits above a responsive bento grid of differently sized tiles. Each tile demonstrates one capability: lock-screen status counts, option selection from the phone, WhatsApp reporting, secret masking, and iOS and Android parity. Tiles animate on hover with small interactive previews. A sticky header holds the install button throughout scrolling.
+  4. Interactive story page walking through one session from start to finish
+     A narrative scroll experience follows one coding agent session: it starts on the laptop, asks a question, buzzes the phone lock screen, gets answered, and finishes. A fixed diagram of hub, runner, and relay lights up at each step while captions explain what survives a crash. Concludes with install instructions and download links.
+  5. Type something.
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  6. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel
