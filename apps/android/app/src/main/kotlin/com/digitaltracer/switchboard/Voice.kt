@@ -146,7 +146,7 @@ class Voice(private val context: Context, private val key: VoiceKey, private val
             while (phase == Phase.Listening) {
                 delay(250)
                 val quiet = System.currentTimeMillis() - lastHeard
-                if (heard.isNotEmpty() && quiet > 1_800 || heard.isEmpty() && quiet > 8_000) {
+                if (quiet > if (heard.isEmpty()) SpeechGate.NO_SPEECH_MS else SpeechGate.QUIET_AFTER_SPEECH_MS) {
                     stop()
                     return@launch
                 }

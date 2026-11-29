@@ -223,8 +223,9 @@ class SpeechGate {
     }
 
     companion object {
-        const val QUIET_AFTER_SPEECH_MS = 1_800L
-        const val NO_SPEECH_MS = 8_000L
+        /** Long enough to stop and think mid-sentence; Done ends it sooner. */
+        const val QUIET_AFTER_SPEECH_MS = 10_000L
+        const val NO_SPEECH_MS = 10_000L
         const val CAP_MS = 90_000L
 
         /** Speech must hold this long, so a knock doesn't count. */

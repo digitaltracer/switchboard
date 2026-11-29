@@ -173,14 +173,23 @@ class SpeechGateTest {
         val gate = SpeechGate()
         assertNull(gate.run(-55f, 0, 1_000))
         assertNull(gate.run(-20f, 1_000, 4_000))
-        val (stop, at) = assertNotNull(gate.run(-55f, 4_000, 8_000))
+        val (stop, at) = assertNotNull(gate.run(-55f, 4_000, 16_000))
         assertEquals(SpeechGate.Decision.Stop(true), stop)
         assertTrue(abs(at - (3_900 + SpeechGate.QUIET_AFTER_SPEECH_MS)) <= 100, "$at")
     }
 
     @Test
-    fun `silence stops at eight seconds with no speech`() {
-        val (stop, at) = assertNotNull(SpeechGate().run(-60f, 0, 12_000))
+    fun `a pause to think mid-sentence doesn't end the listen`() {
+        val gate = SpeechGate()
+        assertNull(gate.run(-55f, 0, 1_000))
+        assertNull(gate.run(-20f, 1_000, 4_000))
+        assertNull(gate.run(-55f, 4_000, 13_000), "nine seconds of thinking")
+        assertNull(gate.run(-20f, 13_000, 15_000))
+    }
+
+    @Test
+    fun `silence stops at ten seconds with no speech`() {
+        val (stop, at) = assertNotNull(SpeechGate().run(-60f, 0, 14_000))
         assertEquals(SpeechGate.Decision.Stop(false), stop)
         assertTrue(abs(at - SpeechGate.NO_SPEECH_MS) <= 100, "$at")
     }
@@ -210,7 +219,7 @@ class SpeechGateTest {
         assertNull(talking.run(-40f, 0, 2_000))
         assertNull(talking.run(-15f, 2_000, 4_000))
         assertTrue(talking.heardSpeech)
-        assertEquals(SpeechGate.Decision.Stop(true), assertNotNull(talking.run(-40f, 4_000, 8_000)).first)
+        assertEquals(SpeechGate.Decision.Stop(true), assertNotNull(talking.run(-40f, 4_000, 16_000)).first)
     }
 
     @Test
