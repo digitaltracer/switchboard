@@ -441,3 +441,16 @@ the CLI draws one question at a time, so the next one exists for Switchboard onl
 - The apps put it up at once instead of clearing the card and reading the dialog again.
 - Proven on the owner's iPhone with a Claude and a Codex group, and published: Android build 16
   to Play's internal testing track; iOS build 18 archived for TestFlight.
+
+## As built, 2026-11-29: previews, long options, small panes, the 2.1.332 review
+
+Owner's report: long options, and design mockups especially, showed read-only. Captured on Claude
+Code 2.1.332 (`tests/fixtures/dialogs/core/claude-2.1.332/`). A question with previews boxes the
+selected option's preview beside the options; the recogniser cuts every line from the box's left
+edge, from the row that opens it down, so the box never reaches the labels or the occurrence, and
+joins labels that wrap beside it. Claude's questions allow 16 lines between option rows and a
+70-line list. In a pane too small for the dialog, a single question whose top Claude scrolled out of
+sight (`↑ N more lines`) stays answerable; a group's doesn't, since its tabs are unknown. When the
+selection itself is out of sight it stays read-only: nothing can confirm the pick before Enter. The
+group review lost its "Ready to submit your answers?" line in 2.1.332; the last answer above its
+rows is accepted in its place. Live tests on a throwaway core answer a preview question and a group.
