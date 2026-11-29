@@ -25,7 +25,8 @@ data class RouteOption(
 
 /**
  * The hub's own choice first, then the plausible alternatives: a new session in the project of
- * what it would continue, or the running sessions of the project it would start in.
+ * what it would continue, or the running sessions of the project it would start in. Typed on a
+ * session's page, that session comes first and is picked; any other is a switch.
  */
 object RouteOptions {
     data class Result(
@@ -53,6 +54,8 @@ object RouteOptions {
         val live = sessions.filter { it.lifecycle in setOf("running", "starting") }
         fun project(id: String) = sessions.firstOrNull { it.id == id }?.projectId
         fun status(t: TargetView) = t.sessionId?.let { id -> live.firstOrNull { it.id == id }?.agentStatus }
+        fun sendOption(t: TargetView, status: String?, action: RouteOption.Action? = null) =
+            sendOption(t, status, action, switching = context != null && sendId(context) != sendId(t))
         var top: RouteOption? = null
         var rest = mutableListOf<RouteOption>()
         when (preview.outcome) {
@@ -71,10 +74,18 @@ object RouteOptions {
             }
             "choose_target" -> rest += preview.options.mapNotNull { o -> o.target?.let { sendOption(it, null) } }
         }
-        if (context != null && top?.id != sendId(context)) rest.add(0, sendOption(context, status(context)))
+        val limited = preview.outcome in setOf("start", "send", "select")
+        if (context != null) {
+            // Where you are wins; the hub's own choice, even a new task, is offered below it.
+            val here = sendOption(context, status(context), top?.takeIf { it.id == sendId(context) }?.action)
+            val seen = mutableSetOf(here.id)
+            var others = (listOfNotNull(top) + rest).filter { seen.add(it.id) }
+            if (limited) others = others.take(MAX_ALTERNATIVES)
+            return Result(listOf(here) + others, here.id)
+        }
         val seen = mutableSetOf<String>().apply { top?.let { add(it.id) } }
         rest = rest.filter { seen.add(it.id) }.toMutableList()
-        if (preview.outcome in setOf("start", "send", "select")) rest = rest.take(MAX_ALTERNATIVES).toMutableList()
+        if (limited) rest = rest.take(MAX_ALTERNATIVES).toMutableList()
         return Result(listOfNotNull(top) + rest, top?.id)
     }
 
@@ -89,15 +100,16 @@ object RouteOptions {
         verb = "Start a task in $project",
     )
 
-    private fun sendOption(t: TargetView, status: String?, action: RouteOption.Action? = null): RouteOption {
+    /** [switching] when it's another session than the one the message was typed in. */
+    private fun sendOption(t: TargetView, status: String?, action: RouteOption.Action?, switching: Boolean): RouteOption {
         val what = if (t.kind == "agent") "Your Herdr session" else status?.replaceFirstChar { it.uppercase() } ?: "Running"
         return RouteOption(
             id = sendId(t),
-            title = "Continue ${t.label}",
+            title = if (switching) "Switch to ${t.label}" else "Continue ${t.label}",
             detail = "$what · ${t.machineId}",
             isNew = false,
             action = action ?: RouteOption.Action.Send(t),
-            verb = "Send to ${t.label}",
+            verb = if (switching) "Switch to ${t.label} and send" else "Send to ${t.label}",
         )
     }
 }

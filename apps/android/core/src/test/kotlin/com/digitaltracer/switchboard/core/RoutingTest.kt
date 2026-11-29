@@ -45,13 +45,46 @@ class RoutingTest {
     }
 
     @Test
-    fun whenTheHubWouldAskNothingIsSuggestedAndTheContextComesFirst() {
+    fun whenTheHubWouldAskThePageYouTypedOnIsPicked() {
         val preview: MessagePreview = decode(
             """{"outcome":"choose_project","message":"Which project?","options":[{"label":"kraft","project_id":"kraft"},{"label":"niti","project_id":"niti"}]}""",
         )
         val r = RouteOptions.build(preview, emptyList(), agentTarget("mac", "mono1/claude"))
-        assertNull(r.suggested)
         assertEquals(listOf("Continue mono1/claude", "New task in kraft", "New task in niti"), r.options.map { it.title })
+        assertEquals(r.options[0].id, r.suggested)
+        // From Home the hub has to ask, so nothing is picked.
+        assertNull(RouteOptions.build(preview, emptyList(), null).suggested)
+    }
+
+    @Test
+    fun onASessionsPageItComesFirstAndAnotherIsASwitch() {
+        val sessions = listOf(session("9f3c", "kraft"), session("1a2b", "kraft"))
+        val here = sessionTarget(sessions[0])
+        // The message named a project: the new task is offered, never first.
+        val start: MessagePreview = decode(
+            """{"outcome":"start","message":"Starts a new session in kraft on mac.","project_id":"kraft","machine_id":"mac","options":[]}""",
+        )
+        val r = RouteOptions.build(start, sessions, here)
+        assertEquals(listOf("Continue kraft-9f3c", "New task in kraft", "Switch to kraft-1a2b"), r.options.map { it.title })
+        assertEquals("send:9f3c", r.suggested)
+        assertEquals(RouteOption.Action.Send(here), r.options[0].action)
+        assertEquals("Send to kraft-9f3c", r.options[0].verb)
+        assertEquals(RouteOption.Action.AsPreviewed, r.options[1].action, "picking the hub's choice sends as it previewed")
+        assertEquals("Switch to kraft-1a2b and send", r.options[2].verb)
+        // The message named another session: you stay where you are unless you pick the switch.
+        val other: MessagePreview = decode(
+            """{"outcome":"send","message":"Sends to kraft-1a2b.","target":{"kind":"session","session_id":"1a2b","machine_id":"mac","label":"kraft-1a2b"},"options":[]}""",
+        )
+        val s = RouteOptions.build(other, sessions, here)
+        assertEquals(listOf("Continue kraft-9f3c", "Switch to kraft-1a2b", "New task in kraft"), s.options.map { it.title })
+        assertEquals("send:9f3c", s.suggested)
+        // The hub agrees with the page: sent as previewed.
+        val same: MessagePreview = decode(
+            """{"outcome":"send","message":"Sends to kraft-9f3c.","target":{"kind":"session","session_id":"9f3c","machine_id":"mac","label":"kraft-9f3c"},"options":[]}""",
+        )
+        val t = RouteOptions.build(same, sessions, here)
+        assertEquals(listOf("Continue kraft-9f3c", "New task in kraft"), t.options.map { it.title })
+        assertEquals(RouteOption.Action.AsPreviewed, t.options[0].action)
     }
 
     @Test
