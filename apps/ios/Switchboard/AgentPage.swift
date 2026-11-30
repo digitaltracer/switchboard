@@ -144,6 +144,8 @@ struct AgentPage: View {
             }
         }
         .sheet(isPresented: $lifecycle) { lifecycleSheet }
+        // Opened from a notification, before any list asked for each agent's model.
+        .task { if model.tileLines == nil { await model.refreshAgents(activity: true) } }
         .sheet(isPresented: $renaming) {
             RenameSheet(title: "Rename \(ownName)", current: ownName, herdrAgent: me?.isHerdrAgent ?? false) {
                 try await rename(to: $0)
@@ -187,6 +189,9 @@ struct AgentPage: View {
             HStack(spacing: 8) {
                 if let status { StatusChip(status: status) }
                 WhereTag(backend: backend)
+                if let me, let tag = AgentTag.text(model: model.tileLines?.model(for: me), kind: me.agentKind) {
+                    AgentTagView(text: tag)
+                }
                 if let branch = session?.branch {
                     Text("branch \(branch)").font(Face.mono(12.5)).foregroundStyle(Ink.sub).lineLimit(1)
                 }
