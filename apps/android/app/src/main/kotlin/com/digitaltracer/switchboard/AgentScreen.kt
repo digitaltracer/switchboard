@@ -44,6 +44,8 @@ import androidx.compose.ui.unit.dp
 import com.digitaltracer.switchboard.api.models.Changes
 import com.digitaltracer.switchboard.api.models.DeleteResponse
 import com.digitaltracer.switchboard.api.models.Session
+import com.digitaltracer.switchboard.core.agentKind
+import com.digitaltracer.switchboard.core.AgentTag
 import com.digitaltracer.switchboard.core.AgentSpace
 import com.digitaltracer.switchboard.core.ConversationSource
 import com.digitaltracer.switchboard.core.HerdrSession
@@ -179,6 +181,8 @@ fun AgentScreen(model: AppModel, voice: Voice, listen: Listen, source: Conversat
         }
     }
     LaunchedEffect(source, model.wakes, model.foreground) { if (model.foreground) convo.follow(model) }
+    // Opened from a notification, before any list asked for each agent's model.
+    LaunchedEffect(source) { if (model.tileLines == null) model.refreshAgents(activity = true) }
     LaunchedEffect(tab) { convo.showTerminal(tab == AgentTab.Screen) }
     LaunchedEffect(watch, model.wakes, model.foreground) { if (model.foreground) watch?.follow(model) }
     // Its status chip: only home refreshes agents otherwise.
@@ -238,6 +242,8 @@ fun AgentScreen(model: AppModel, voice: Voice, listen: Listen, source: Conversat
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     status?.let { StatusChip(it) }
                     WhereTag(backend)
+                    val me = s?.let { HerdrSession.Agent.Task(it) } ?: info?.let { HerdrSession.Agent.Live(it) }
+                    me?.let { a -> AgentTag.text(model.tileLines?.model(a), a.agentKind)?.let { AgentTagChip(it) } }
                     s?.branch?.let { Text("branch $it", Modifier.weight(1f, fill = false), style = Type.mono(12.5f), color = palette.sub, maxLines = 1) }
                     if (s?.muted == true) Icon(Icons.Outlined.NotificationsOff, "Muted", Modifier.size(16.dp), tint = palette.mut)
                 }
