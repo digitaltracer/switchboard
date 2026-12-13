@@ -36,6 +36,10 @@ struct AgentPage: View {
     @State private var details = false
     @State private var desk = false
     @State private var renaming = false
+    @State private var closing = false
+    /// One per page, so a retried close after a lost answer is the same close.
+    @State private var closeId = UUID().uuidString
+    @Environment(\.dismiss) private var dismiss
     /// One request id per name tried, so a retry after a lost answer is the same request.
     @State private var renameIds: [String: String] = [:]
     @Environment(\.replaceTop) private var replaceTop
@@ -144,6 +148,13 @@ struct AgentPage: View {
             }
         }
         .sheet(isPresented: $lifecycle) { lifecycleSheet }
+        .sheet(isPresented: $closing) {
+            ChoiceSheet(title: "Close \(title)?", choices: [
+                .init(title: "Close", detail: "Ends the agent and closes its pane in the Herdr app. Its worktree and branch stay.") {
+                    Task { await close() }
+                },
+            ])
+        }
         // Opened from a notification, before any list asked for each agent's model.
         .task { if model.tileLines == nil { await model.refreshAgents(activity: true) } }
         .sheet(isPresented: $renaming) {
@@ -352,6 +363,18 @@ struct AgentPage: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("openScreen")
             }
+            if session == nil, info?.canClose == true {
+                Button { closing = true } label: {
+                    HStack {
+                        Text("Close this agent").font(Face.title).tracking(-0.16).foregroundStyle(Ink.bad)
+                        Spacer()
+                    }
+                    .padding(.vertical, 12)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("closeAgent")
+            }
             Hairline()
         }
         .padding(.top, 18)
@@ -536,6 +559,17 @@ struct AgentPage: View {
         guard let hub = model.hub, let sessionId else { return }
         do { _ = try await hub.stop(sessionId) } catch { self.error = error.localizedDescription }
         await refresh()
+    }
+
+    private func close() async {
+        guard let hub = model.hub, let a = agentRef else { return }
+        do {
+            try await hub.closeAgent(machine: a.machine, agent: a.name, requestId: closeId)
+            await model.refreshAgents()
+            dismiss()
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
 
     private func delete() async {

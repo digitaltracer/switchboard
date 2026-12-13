@@ -151,6 +151,17 @@ func tokenAnswers(_ op: String) -> (Int, String)? {
     #expect(sent.request.method == .post && sent.request.path == "/app/v1/sessions/s1/delete")
 }
 
+@Test func closingAnAgentPostsItsNameAndRequestId() async throws {
+    let fake = FakeHub { op, _, _ in tokenAnswers(op) ?? (200, #"{"closed":true}"#) }
+    let hub = Hub(pairing: pairing, keys: SoftwareKeys(), build: 1, transport: fake)
+    try await hub.closeAgent(machine: "mac", agent: "hc/t5", requestId: "r1")
+    let sent = try #require(fake.requests.last)
+    #expect(sent.op == "close_agent")
+    #expect(sent.request.method == .post && sent.request.path == "/app/v1/agents/close")
+    let body = try JSONSerialization.jsonObject(with: sent.body) as! [String: Any]
+    #expect(body["machine_id"] as? String == "mac" && body["agent"] as? String == "hc/t5" && body["request_id"] as? String == "r1")
+}
+
 @Test func aLostStartIsLookedUpByItsRequestId() async throws {
     let fake = FakeHub { op, _, _ in
         if let t = tokenAnswers(op) { return t }

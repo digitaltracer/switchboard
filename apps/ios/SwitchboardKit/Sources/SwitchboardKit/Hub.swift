@@ -350,6 +350,14 @@ public final class Hub: Sendable {
         }
     }
 
+    /// Closes an agent Switchboard didn't start, in the Herdr app: its pane closes. Its worktree
+    /// and branch stay.
+    public func closeAgent(machine: String, agent: String, requestId: String) async throws {
+        _ = try await Self.unwrap {
+            try await client.closeAgent(body: .json(.init(machineId: machine, agent: agent, requestId: requestId))).ok.body.json
+        }
+    }
+
     /// A Herdr app space or a Herdr workspace, by the id its agents list.
     public func renameSpace(machine: String, herdrSession: String?, spaceId: String, name: String, requestId: String) async throws -> String {
         try await Self.unwrap {
