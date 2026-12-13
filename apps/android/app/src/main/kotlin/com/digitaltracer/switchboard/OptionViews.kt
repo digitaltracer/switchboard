@@ -24,6 +24,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import com.digitaltracer.switchboard.api.models.Dialog
 import com.digitaltracer.switchboard.api.models.DialogOption
 import com.digitaltracer.switchboard.api.models.DialogStep
@@ -51,8 +54,8 @@ fun OptionList(options: List<OptionItem>, selected: Set<String>, enabled: Boolea
                 o.label, o.id in selected, Modifier.testTag("option-${o.label}"), offered = o.offered, first = i == 0,
                 onClick = if (enabled) ({ tap(o) }) else null,
             ) {
-                o.detail?.takeIf { it.isNotEmpty() && it != o.label }?.let { Note(it) }
-                if (!o.offered) Note("Answered at its terminal, not from the phone")
+                o.detail?.takeIf { it.isNotEmpty() && it != o.label }?.let { Note(it, color = palette.sub) }
+                if (!o.offered && options.any { it.offered }) Note("Terminal only")
             }
         }
     }
@@ -79,6 +82,7 @@ class DialogWatch(val machine: String, val agent: String) {
         while (model.foreground) {
             model.hub?.let { hub ->
                 runCatching { hub.dialog(machine, agent) }.getOrNull()?.let {
+                    currentCoroutineContext().ensureActive()
                     dialog = it.dialog
                     waitingElsewhere = it.dialog == null && it.waiting == true
                 }
@@ -86,6 +90,18 @@ class DialogWatch(val machine: String, val agent: String) {
             delay(if (dialog != null || waitingElsewhere) 3_000 else 5_000)
         }
     }
+}
+
+private val Dialog.excerpt get() = kind == "other" && options.isEmpty() && !answerable
+
+private val stepTitle = Regex("""Question [0-9]+/[0-9]+( \([0-9]+ unanswered\))?""")
+
+private fun Dialog.questionText(): String {
+    if (prompt.isEmpty()) return "The question is above the visible options."
+    if (kind == "question" && !steps.isNullOrEmpty() && stepTitle.matches(prompt.substringBefore('\n'))) {
+        return prompt.substringAfter('\n')
+    }
+    return prompt
 }
 
 /** On the Agent page: the agent is waiting, with a way to answer. */
@@ -99,8 +115,8 @@ fun WaitingCard(watch: DialogWatch, answer: () -> Unit, screen: () -> Unit) {
                 val n = d.steps.orEmpty().count { !it.label.lowercase().startsWith("submit") }
                 Text(if (n > 0) "It has $n questions" else "It's waiting for you", style = Type.title, color = palette.warn)
             }
-            Text(d.prompt, style = Type.say, color = palette.ink)
-            BigButton(if (d.answerable) "Answer" else "See the question", Modifier.fillMaxWidth().testTag("answerDialog"), onClick = answer)
+            Text(d.questionText(), style = if (d.excerpt) Type.mono(13f) else Type.say, color = palette.ink, maxLines = 5)
+            BigButton(if (d.answerable) "Answer" else if (d.excerpt) "View terminal text" else "See the question", Modifier.fillMaxWidth().testTag("answerDialog"), onClick = answer)
         }
     } else if (watch.waitingElsewhere) {
         CardBox(Modifier.testTag("dialog-elsewhere")) {
@@ -108,7 +124,7 @@ fun WaitingCard(watch: DialogWatch, answer: () -> Unit, screen: () -> Unit) {
                 StatusGlyph(Glyph.Need)
                 Text("It's waiting for you", style = Type.title, color = palette.warn)
             }
-            Note("On something the phone can't show as options. Look at its screen, or answer it at the machine.", color = palette.sub)
+            Note("Open the live screen to see what the agent needs.", color = palette.sub)
             BigButton("See its screen", Modifier.fillMaxWidth(), ButtonKind.Outline, onClick = screen)
         }
     }
@@ -126,6 +142,8 @@ fun DecisionScreen(model: AppModel, route: Route.Decision) {
     var dialog by remember { mutableStateOf<Dialog?>(null) }
     var waitingElsewhere by remember { mutableStateOf(false) }
     var loaded by remember { mutableStateOf(false) }
+    var revision by remember { mutableStateOf(0) }
+    var readFailed by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
     // The option picked on the phone, sent only with the button.
@@ -135,8 +153,12 @@ fun DecisionScreen(model: AppModel, route: Route.Decision) {
     suspend fun load() {
         val hub = model.hub ?: return
         if (busy) return
-        // A failed read keeps what is shown.
-        val d = runCatching { hub.dialog(route.machine, route.agent) }.getOrNull() ?: return
+        val started = revision
+        val d = runCatching { hub.dialog(route.machine, route.agent) }.getOrNull()
+        currentCoroutineContext().ensureActive()
+        if (busy || revision != started) return
+        readFailed = d == null
+        if (d == null) return
         if (d.dialog?.occurrenceId != dialog?.occurrenceId) {
             if (dialog != null && d.dialog != null) result = null
             picked = null
@@ -162,6 +184,8 @@ fun DecisionScreen(model: AppModel, route: Route.Decision) {
     fun send(d: Dialog, option: DialogOption) {
         scope.launch {
             val hub = model.hub ?: return@launch
+            if (busy || readFailed || dialog?.occurrenceId != d.occurrenceId) return@launch
+            revision++
             busy = true
             var shown = false
             result = try {
@@ -192,6 +216,8 @@ fun DecisionScreen(model: AppModel, route: Route.Decision) {
     fun back(d: Dialog) {
         scope.launch {
             val hub = model.hub ?: return@launch
+            if (busy || readFailed || dialog?.occurrenceId != d.occurrenceId) return@launch
+            revision++
             busy = true
             var shown = false
             result = try {
@@ -215,9 +241,9 @@ fun DecisionScreen(model: AppModel, route: Route.Decision) {
         bottom = d?.let {
             {
                 Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Note(if (it.answerable) hint(it) else why(it.reason))
+                    Note(if (readFailed) "Couldn’t refresh this question. Retrying…" else if (it.answerable) hint(it) else why(it.reason))
                     result?.let { r -> Note(r, Modifier.testTag("dialog-result"), palette.sub) }
-                    if (it.answerable) Buttons(it, busy, picked, cancelArmed, { cancelArmed = true }, ::send, ::back)
+                    if (it.answerable) Buttons(it, busy || readFailed, picked, cancelArmed, { cancelArmed = true }, ::send, ::back)
                 }
             }
         },
@@ -225,12 +251,12 @@ fun DecisionScreen(model: AppModel, route: Route.Decision) {
         if (d == null) {
             Column(Modifier.padding(horizontal = 20.dp).padding(top = 22.dp).testTag(if (waitingElsewhere) "dialog-elsewhere" else "dialog-none")) {
                 when {
-                    !loaded -> StateRow("Reading its screen…", busy = true)
+                    !loaded -> StateRow(if (readFailed) "Couldn’t read the screen. Retrying…" else "Reading its screen…", busy = true)
                     waitingElsewhere -> {
-                        StateLine(stateText("It's waiting on something else."), size = 30f)
-                        Note("Switchboard can't show it as options here. Look at its screen, or answer it at the machine.", Modifier.padding(top = 12.dp), palette.sub)
+                        Text("Waiting for input", style = Type.title, color = palette.ink)
+                        Note("Go back and open Screen to see the terminal.", Modifier.padding(top = 12.dp), palette.sub)
                     }
-                    else -> StateLine(stateText("Nothing to answer now."), size = 30f)
+                    else -> Text("Nothing to answer now.", style = Type.title, color = palette.ink)
                 }
                 result?.let { Note(it, Modifier.padding(top = 12.dp).testTag("dialog-result"), palette.sub) }
             }
@@ -239,7 +265,9 @@ fun DecisionScreen(model: AppModel, route: Route.Decision) {
         val last = submitStep(d)
         val steps = d.steps.orEmpty()
         val permission = steps.isEmpty() && d.options.any { it.isDeny }
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp).testTag("dialog-card")) {
+        val scroll = rememberScrollState()
+        LaunchedEffect(d.occurrenceId) { scroll.scrollTo(0) }
+        Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(horizontal = 20.dp).padding(bottom = 24.dp).testTag("dialog-card")) {
             Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 StatusGlyph(Glyph.Need)
                 Text(
@@ -248,8 +276,17 @@ fun DecisionScreen(model: AppModel, route: Route.Decision) {
                 )
             }
             if (steps.isNotEmpty()) Row(Modifier.padding(top = 16.dp)) { StepTabs(steps) }
-            val (question, detail) = split(d.prompt)
-            StateLine(stateText(if (last != null) "Ready to submit your answers?" else question), Modifier.padding(top = 22.dp), 30f)
+            if (d.excerpt) {
+                Column(Modifier.padding(top = 16.dp)) { CodeBlock(d.prompt, wraps = true) }
+                return@Column
+            }
+            val (question, detail) = if (d.kind == "question") d.questionText() to null else split(d.prompt)
+            Text(
+                if (last != null) "Ready to submit your answers?" else question,
+                Modifier.padding(top = 16.dp).testTag("dialog-question"),
+                style = Type.title.copy(fontSize = 18.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold),
+                color = palette.ink,
+            )
             if (last == null && detail != null) {
                 if (permission) Column(Modifier.padding(top = 18.dp)) { CodeBlock(detail, wraps = true) }
                 else Note(detail, Modifier.padding(top = 10.dp), palette.sub)
@@ -261,9 +298,9 @@ fun DecisionScreen(model: AppModel, route: Route.Decision) {
                     Hairline()
                 }
             } else {
-                Column(Modifier.padding(top = 22.dp)) {
+                Column(Modifier.padding(top = 10.dp)) {
                     OptionList(
-                        d.options.map { OptionItem(it.id, it.label, offered = it.offered && d.answerable) },
+                        d.options.map { OptionItem(it.id, it.label, detail = it.detail, offered = it.offered && d.answerable) },
                         setOfNotNull(picked), !busy,
                     ) { o -> picked = o.id }
                     Hairline()
@@ -337,7 +374,7 @@ private fun hint(d: Dialog): String = when {
 private fun why(reason: String?): String = when (reason) {
     "hooked" -> "Answer it as the approval on its session."
     "answered" -> "Already answered from the phone."
-    "read_only" -> "This kind of question can't be answered from the phone. Answer it at its terminal."
+    "read_only" -> "Read only. Answer in the agent’s terminal."
     "hook_pending", "hook_failed" -> "Its approval is being handled; answer it at its terminal if it stays."
     else -> "Answer it at its terminal, on its machine."
 }

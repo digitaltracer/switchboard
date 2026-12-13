@@ -272,7 +272,7 @@ fun AgentScreen(model: AppModel, voice: Voice, listen: Listen, source: Conversat
                         if (act != null) AwayTimeline(mine, act.since, act.now, if (shown) null else mine.lastReply)
                     }
                     s?.pendingApprovals?.forEach { a -> Box(Modifier.padding(top = 14.dp)) { ApprovalCard(model, a, s, decided = { refresh() }) } }
-                    if (watch != null && pane != null) {
+                    if (s?.pendingApprovals.isNullOrEmpty() && watch != null && pane != null) {
                         Box(Modifier.padding(top = 14.dp)) { WaitingCard(watch, { model.path.add(pane) }) { tab = AgentTab.Screen } }
                     }
                     info?.shownTitle?.let {
