@@ -181,6 +181,17 @@ class HubTest {
     }
 
     @Test
+    fun closingAnAgentPostsItsNameAndRequestId() = runTest {
+        val fake = FakeHub { op, _ -> tokenAnswers(op) ?: (200 to """{"closed":true}""") }
+        hub(fake).closeAgent("mac", "hc/t5", "r1")
+        val sent = fake.requests.last()
+        assertEquals("POST", sent.request.method)
+        assertEquals("/app/v1/agents/close", sent.request.url.encodedPath)
+        val body = json(sent.body)
+        assertEquals(listOf("mac", "hc/t5", "r1"), listOf(body.str("machine_id"), body.str("agent"), body.str("request_id")))
+    }
+
+    @Test
     fun requestsMatchWhatShippedBuildsSend() = runTest {
         // `tests/fixtures/app-v1/requests/` is what the hub promises to keep accepting.
         val fake = FakeHub { op, _ ->

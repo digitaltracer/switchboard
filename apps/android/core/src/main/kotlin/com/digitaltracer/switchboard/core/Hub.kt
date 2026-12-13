@@ -19,6 +19,7 @@ import com.digitaltracer.switchboard.api.models.AgentView
 import com.digitaltracer.switchboard.api.models.Agents
 import com.digitaltracer.switchboard.api.models.ApiError
 import com.digitaltracer.switchboard.api.models.Changes
+import com.digitaltracer.switchboard.api.models.CloseAgentRequest
 import com.digitaltracer.switchboard.api.models.DecisionKind
 import com.digitaltracer.switchboard.api.models.DialogBackRequest
 import com.digitaltracer.switchboard.api.models.DecisionRequest
@@ -372,6 +373,11 @@ class Hub private constructor(
 
     suspend fun renameSession(id: String, name: String): String =
         authed { sessions.renameSession(id, RenameSessionRequest(name)).name }
+
+    /** Closes an agent Switchboard didn't start, in the Herdr app: its pane closes. Its worktree and branch stay. */
+    suspend fun closeAgent(machine: String, agent: String, requestId: String) {
+        authed { agentsApi.closeAgent(CloseAgentRequest(machineId = machine, agent = agent, requestId = requestId)) }
+    }
 
     /** An agent Switchboard didn't start, by its name as listed. */
     suspend fun renameAgent(machine: String, agent: String, name: String, requestId: String): String = authed {

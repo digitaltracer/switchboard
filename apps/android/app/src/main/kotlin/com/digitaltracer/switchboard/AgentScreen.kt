@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -84,6 +85,9 @@ fun AgentScreen(model: AppModel, voice: Voice, listen: Listen, source: Conversat
     var lifecycle by remember { mutableStateOf(false) }
     var details by remember { mutableStateOf(false) }
     var renaming by remember(source) { mutableStateOf(false) }
+    var closing by remember(source) { mutableStateOf(false) }
+    // One per page, so a retried close after a lost answer is the same close.
+    val closeId = remember(source) { UUID.randomUUID().toString() }
     // One request id per name tried, so a retry after a lost answer is the same request.
     val renameIds = remember(source) { mutableMapOf<String, String>() }
     val scope = rememberCoroutineScope()
@@ -297,7 +301,10 @@ fun AgentScreen(model: AppModel, voice: Voice, listen: Listen, source: Conversat
                             latest.reply?.text, latest.at?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() },
                         )
                     }
-                    ConversationRows(convo, { tab = AgentTab.Conversation }) { tab = AgentTab.Screen }
+                    ConversationRows(
+                        convo, { tab = AgentTab.Conversation }, { tab = AgentTab.Screen },
+                        close = if (s == null && info?.canClose == true) ({ closing = true }) else null,
+                    )
                     if (s != null) {
                         SectionHead("Details", action = { DetailsLink(details, "Show", "Hide") { details = !details } })
                     }
@@ -338,6 +345,27 @@ fun AgentScreen(model: AppModel, voice: Voice, listen: Listen, source: Conversat
                 model.replaceTop(Route.AgentPage(agentRef.machine, listed))
             }
         }
+    }
+
+    if (closing && agentRef != null) {
+        ChoiceSheet(
+            "Close $title?",
+            listOf(
+                Triple<String, String?, () -> Unit>("Close", "Ends the agent and closes its pane in the Herdr app. Its worktree and branch stay.") {
+                    scope.launch {
+                        try {
+                            model.hub?.closeAgent(agentRef.machine, agentRef.name, closeId) ?: return@launch
+                            model.refreshAgents()
+                            model.pop()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            error = e.message
+                        }
+                    }
+                },
+            ),
+        ) { closing = false }
     }
 
     if (lifecycle && s != null) {
@@ -384,13 +412,19 @@ private fun LatestReply(convo: ConversationModel, hideFiles: Boolean, open: () -
 }
 
 @Composable
-private fun ConversationRows(convo: ConversationModel, conversation: () -> Unit, screen: () -> Unit) {
+private fun ConversationRows(convo: ConversationModel, conversation: () -> Unit, screen: () -> Unit, close: (() -> Unit)? = null) {
     Column(Modifier.padding(top = 18.dp)) {
         if (convo.unavailable == null && !convo.ended) {
             InboxRow("Read the whole conversation", modifier = Modifier.testTag("openConversation"), first = true, onClick = conversation, trailing = { Chevron() })
         }
         if (!convo.ended) {
             InboxRow("See its terminal", modifier = Modifier.testTag("openScreen"), first = convo.unavailable != null, onClick = screen, trailing = { Chevron() })
+        }
+        if (close != null) {
+            Column(Modifier.fillMaxWidth().clickable(onClick = close).testTag("closeAgent")) {
+                Hairline()
+                Text("Close this agent", Modifier.heightIn(min = 60.dp).padding(vertical = 18.dp), style = Type.title, color = palette.bad)
+            }
         }
         Hairline()
     }
