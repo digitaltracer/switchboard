@@ -1552,7 +1552,7 @@ fn dialog_reply(occurrence: &str) -> Value {
             "kind": "permission",
             "prompt": "Would you like to run the following command?\n$ curl -H 'x: ghp_0123456789abcdefghijABCDEFGHIJ'",
             "options": [
-                {"id": "o1", "label": "Yes, proceed (y)", "label_sha256": label_sha256(&["Yes, proceed (y)".into()]),
+                {"id": "o1", "label": "Yes, proceed (y)", "detail": "Use ghp_0123456789abcdefghijABCDEFGHIJ", "label_sha256": label_sha256(&["Yes, proceed (y)".into()]),
                  "is_deny": false, "offered": true},
                 {"id": "o3", "label": "No", "label_sha256": label_sha256(&["No".into()]),
                  "is_deny": true, "offered": true},
@@ -1589,6 +1589,8 @@ async fn an_agents_dialog_is_read_masked_and_answered_by_its_options() {
         !d["dialog"]["prompt"].as_str().unwrap().contains("ghp_"),
         "{d}"
     );
+    assert_eq!(d["dialog"]["options"][0]["detail"], "Use [redacted]");
+    assert!(d["dialog"]["options"][1].get("detail").is_none());
     assert_eq!(d["dialog"]["options"][1]["is_deny"], true);
 
     // The deny needs only the token.
@@ -2627,12 +2629,12 @@ async fn an_older_runner_is_never_sent_a_rename() {
             json!({"machine_id": "mac", "agent": "main/old", "name": "new"}),
         ),
         (
-            "/spaces/rename",
-            json!({"machine_id": "mac", "herdr_session": "main", "space_id": "w2", "name": "x"}),
-        ),
-        (
             "/agents/close",
             json!({"machine_id": "mac", "agent": "hc/2"}),
+        ),
+        (
+            "/spaces/rename",
+            json!({"machine_id": "mac", "herdr_session": "main", "space_id": "w2", "name": "x"}),
         ),
         (
             "/sessions",

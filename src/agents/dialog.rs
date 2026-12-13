@@ -19,6 +19,7 @@ pub struct DialogOption {
     /// The number the row shows.
     pub number: u32,
     pub label: String,
+    pub detail: Option<String>,
     pub is_deny: bool,
     /// Never chosen by keys: free text or a chat.
     pub excluded: bool,
@@ -68,6 +69,19 @@ pub fn lines(text: &str) -> Vec<&str> {
         .map(str::trim)
         .filter(|l| !l.is_empty())
         .collect()
+}
+
+/// Rejoin a footer wrapped at spaces in a narrow terminal, only for an exact known footer.
+pub fn join_footer(lines: &mut Vec<&str>, known: &[&'static str]) {
+    for count in 2..=3.min(lines.len()) {
+        let start = lines.len() - count;
+        let tail = lines[start..].join(" ");
+        if let Some(&footer) = known.iter().find(|&&f| f == tail) {
+            lines.truncate(start);
+            lines.push(footer);
+            break;
+        }
+    }
 }
 
 /// `N. label`, optionally after `marker`: the number, the label and whether it's selected.
@@ -144,6 +158,22 @@ pub fn rows_within<'a>(
     })
 }
 
+/// Continuation text by row, after recognition has fixed the row boundaries.
+pub fn descriptions(lines: &[&str], marker: char) -> Vec<String> {
+    let mut out = Vec::<String>::new();
+    for &line in lines {
+        if row(line, marker).is_some() {
+            out.push(String::new());
+        } else if let Some(detail) = out.last_mut() {
+            if !detail.is_empty() {
+                detail.push(' ');
+            }
+            detail.push_str(line);
+        }
+    }
+    out
+}
+
 /// A read-only list under a footer that mentions Esc, for screens no layer pins.
 pub fn generic(text: &str, marker: char) -> Recognised {
     let lines = lines(text);
@@ -169,6 +199,7 @@ pub fn generic(text: &str, marker: char) -> Recognised {
             .rows
             .iter()
             .map(|(n, l)| DialogOption {
+                detail: None,
                 number: *n,
                 label: (*l).to_owned(),
                 is_deny: false,

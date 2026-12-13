@@ -20,7 +20,8 @@ use sha2::{Digest, Sha256};
 
 use super::backend::{Read, Server};
 use super::logcache::{self, LogCache};
-use crate::agents::dialog::{Dialog, DialogKind, DialogStep, Recognised};
+use super::transcript::{LoggedQuestion, PendingCall};
+use crate::agents::dialog::{Dialog, DialogKind, DialogOption, DialogStep, Recognised};
 use crate::agents::{claude, codex};
 use crate::auth::device::label_sha256;
 use crate::proto::{DialogOptionView, DialogView, ErrorCode, ProtoError};
@@ -62,7 +63,7 @@ pub trait DialogIo {
     fn process(&self) -> impl Future<Output = Result<Process, String>> + Send;
     fn screen(&self) -> impl Future<Output = Result<String, String>> + Send;
     /// The pending tool call's id from the agent's log, when it shows one.
-    fn pending_call(&self) -> impl Future<Output = Option<String>> + Send;
+    fn pending_call(&self) -> impl Future<Output = Option<PendingCall>> + Send;
     fn send(&self, keys: &[&'static str]) -> impl Future<Output = Result<(), String>> + Send;
     /// What the server said a blocked agent waits for at the last `process`; Herdr never says.
     fn blocked_kind(&self) -> Option<String> {
@@ -126,12 +127,21 @@ impl Seen {
 }
 
 pub async fn look<I: DialogIo>(io: &I) -> Result<Seen, ProtoError> {
+    inspect(io, false).await
+}
+
+/// Only the read endpoint can supplement the screen. Key checks always use the recogniser alone.
+pub async fn display<I: DialogIo>(io: &I) -> Result<Seen, ProtoError> {
+    inspect(io, true).await
+}
+
+async fn inspect<I: DialogIo>(io: &I, display: bool) -> Result<Seen, ProtoError> {
     let herdr = |e: String| ProtoError::new(ErrorCode::Herdr, e);
     let process = io.process().await.map_err(herdr)?;
     let said = io.blocked_kind();
     let screen = io.screen().await.map_err(herdr)?;
     let call = io.pending_call().await;
-    let dialog = match recognise(process.kind.as_deref(), &screen) {
+    let mut dialog = match recognise(process.kind.as_deref(), &screen) {
         // A server that says the agent waits for something else: shown, never answered.
         Recognised::Dialog(mut d) => {
             if !kinds_agree(said.as_deref(), d.kind) {
@@ -146,13 +156,141 @@ pub async fn look<I: DialogIo>(io: &I) -> Result<Seen, ProtoError> {
         process.terminal_id.as_deref().unwrap_or_default(),
         process.state_change_seq,
         dialog.as_ref().map(fingerprint).unwrap_or_default(),
-        call.as_deref().unwrap_or_default(),
+        call.as_ref().map_or("", |c| &c.id),
     );
+    if display
+        && process.blocked
+        && matches!(process.kind.as_deref(), Some("claude" | "codex"))
+        && matches!(said.as_deref(), None | Some("question" | "permission"))
+    {
+        let questions = call
+            .as_ref()
+            .filter(|_| said.as_deref() != Some("permission"))
+            .map_or(&[][..], |c| c.questions.as_slice());
+        supplement(&mut dialog, &screen, questions);
+    }
     Ok(Seen {
         process,
         dialog,
         occurrence: sha256_hex(&material)[..32].to_owned(),
     })
+}
+
+/// A pending call can lag the screen. Require a unique match in the visible numbered rows.
+fn matching_question<'a>(
+    screen: &str,
+    questions: &'a [LoggedQuestion],
+) -> Option<&'a LoggedQuestion> {
+    if questions.is_empty() {
+        return None;
+    }
+    let lines = crate::agents::dialog::lines(screen);
+    let mut rows = Vec::new();
+    let mut end = lines.len();
+    for (i, &line) in lines.iter().enumerate().rev().take(80) {
+        let Some((number, label, _)) =
+            crate::agents::dialog::row(line, '❯').or_else(|| crate::agents::dialog::row(line, '›'))
+        else {
+            continue;
+        };
+        if rows.last().is_some_and(|&(n, _, _)| n != number + 1) {
+            break;
+        }
+        let label = label.split("  ").next()?.trim_end_matches(" ✔");
+        rows.push((number, label, &lines[i + 1..end]));
+        end = i;
+        if number == 1 {
+            break;
+        }
+    }
+    let mut matches = questions.iter().filter(|q| {
+        if q.question.trim().is_empty() || q.options.is_empty() {
+            return false;
+        }
+        let mut seen = 0;
+        for &(number, label, rest) in &rows {
+            let Some(option) = q.options.get(number as usize - 1) else {
+                if !matches!(label, "None of the above" | "Chat about this")
+                    && !label.starts_with("Type something")
+                {
+                    return false;
+                }
+                continue;
+            };
+            if option.label.contains("[redacted]") {
+                return false;
+            }
+            let mut full = label.to_owned();
+            for part in rest {
+                if full.len() >= option.label.len() {
+                    break;
+                }
+                full.push(' ');
+                full.push_str(part);
+            }
+            if full != option.label {
+                return false;
+            }
+            seen += 1;
+        }
+        seen >= 2 || (seen == 1 && screen.contains(&q.question))
+    });
+    let matched = matches.next()?;
+    matches.next().is_none().then_some(matched)
+}
+
+fn supplement(dialog: &mut Option<Dialog>, screen: &str, questions: &[LoggedQuestion]) {
+    if let Some(d) = dialog
+        && d.kind != DialogKind::Other
+    {
+        if d.kind == DialogKind::Question && d.prompt.is_empty() {
+            d.prompt = matching_question(screen, questions)
+                .filter(|q| q.options.len() == d.options.iter().filter(|o| !o.excluded).count())
+                .map_or_else(
+                    || "Question scrolled off the terminal. Visible options below.".into(),
+                    |q| q.question.clone(),
+                );
+        }
+        return;
+    }
+    let mut options = Vec::new();
+    let (kind, prompt) = if let Some(q) = matching_question(screen, questions) {
+        options = q
+            .options
+            .iter()
+            .enumerate()
+            .map(|(i, o)| DialogOption {
+                number: i as u32 + 1,
+                label: o.label.clone(),
+                detail: o.description.clone(),
+                is_deny: false,
+                excluded: true,
+                provisional: false,
+            })
+            .collect();
+        (DialogKind::Question, q.question.clone())
+    } else if dialog.is_none() {
+        // Mask before bounding the excerpt so a cut cannot expose part of a credential.
+        let masked = redact_str(screen);
+        let lines = crate::agents::dialog::lines(&masked);
+        let tail = lines[lines.len().saturating_sub(40)..].join("\n");
+        if tail.is_empty() {
+            return;
+        }
+        let start = tail.char_indices().rev().nth(12_000).map_or(0, |(i, _)| i);
+        (DialogKind::Other, tail[start..].to_owned())
+    } else {
+        return;
+    };
+    *dialog = Some(Dialog {
+        kind,
+        prompt,
+        options,
+        selected: usize::MAX, // No marker was verified on this read-only view.
+        region: String::new(),
+        actionable: false,
+        steps: Vec::new(),
+    });
 }
 
 /// Which of a group's steps is open: where the runner's own Enter or left arrow last left it,
@@ -206,6 +344,7 @@ pub fn view(seen: &Seen, refuse: Refusal<'_>, answered: &Answered) -> Option<Dia
                 id: seen.option_id(o.number),
                 label_sha256: label_sha256(std::slice::from_ref(&label)),
                 label,
+                detail: o.detail.as_deref().map(redact_str),
                 is_deny: o.is_deny,
                 offered: !o.excluded && d.actionable,
                 provisional: o.provisional,
@@ -307,10 +446,10 @@ pub async fn answer<I: DialogIo>(
         };
         let same = again.occurrence == first.occurrence
             && again.process.same(&first.process)
-            && again
-                .dialog
-                .as_ref()
-                .is_some_and(|d| d.options.len() == dialog.options.len());
+            && again.process.blocked
+            && again.dialog.as_ref().is_some_and(|d| {
+                d.actionable && d.kind == dialog.kind && d.options == dialog.options
+            });
         if !same {
             return Err(abort("the dialog changed before Enter"));
         }
@@ -565,7 +704,7 @@ impl DialogIo for ServerPane {
             .map_err(|e| e.to_string())
     }
 
-    async fn pending_call(&self) -> Option<String> {
+    async fn pending_call(&self) -> Option<PendingCall> {
         let (log, logs, key) = (self.log.clone()?, self.logs.clone(), self.key.clone());
         tokio::task::spawn_blocking(move || logs.pending_call(&key, &log))
             .await

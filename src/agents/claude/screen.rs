@@ -10,6 +10,12 @@ use crate::agents::dialog::{self, Dialog, DialogKind, DialogOption, DialogStep, 
 const MARKER: char = '❯';
 const QUESTION_FOOTER_START: &str = "Enter to select · ";
 const QUESTION_FOOTER_END: &str = " · Esc to cancel";
+const QUESTION_FOOTERS: &[&str] = &[
+    "Enter to select · Tab/Arrow keys to navigate · Esc to cancel",
+    "Enter to select · ↑/↓ to navigate · Esc to cancel",
+    "Enter to select · ↑/↓ to navigate · n to add notes · Esc to cancel",
+    "Enter to select · ↑/↓ to navigate · n to add notes · Tab to switch questions · Esc to cancel",
+];
 const PERMISSION_FOOTERS: &[&str] = &["Esc to cancel", "Esc to cancel · Tab to amend"];
 const PLAN_FOOTER_START: &str = "ctrl+g to edit in Vim · ";
 const PLAN_PROMPT: &str =
@@ -43,14 +49,16 @@ const QUESTION_SPAN: usize = 70;
 
 /// Classifies a Herdr `visible` read. A layout this doesn't know only gets the read-only parser.
 pub fn recognise(text: &str) -> Recognised {
-    let lines = dialog::lines(text);
+    let mut lines = dialog::lines(text);
+    dialog::join_footer(&mut lines, QUESTION_FOOTERS);
     let Some(footer) = lines.len().checked_sub(1) else {
         return Recognised::Unknown;
     };
     let foot = lines[footer];
     let found = if foot.starts_with(QUESTION_FOOTER_START) && foot.ends_with(QUESTION_FOOTER_END) {
         let shown = without_preview(text);
-        let lines = dialog::lines(&shown);
+        let mut lines = dialog::lines(&shown);
+        dialog::join_footer(&mut lines, QUESTION_FOOTERS);
         let preview = matches!(shown, Cow::Owned(_));
         lines
             .len()
@@ -211,11 +219,15 @@ fn question(lines: &[&str], footer: usize, preview: bool) -> Option<Dialog> {
             .collect::<Vec<_>>()
             .join(" ")
     });
-    let multi_select = r.rows.iter().any(|(_, l)| l.starts_with(MULTI_SELECT_BOX));
+    let multi_select = r.rows.iter().any(|(_, l)| {
+        [MULTI_SELECT_BOX, "[x] ", "[X] ", "[✓] ", "[✔] "]
+            .iter()
+            .any(|b| l.starts_with(*b))
+    });
     // One question of a group is answered like a single one; Enter moves to the next tab.
     let group = group_tabs(tab);
     let single = if hidden {
-        !lines[footer].contains(GROUP_FOOTER)
+        !lines[footer].contains(GROUP_FOOTER) && !lines[footer].contains("Tab/Arrow")
     } else {
         tab.starts_with(QUESTION_TAB) && !tab.contains("Submit")
     };
@@ -228,6 +240,14 @@ fn question(lines: &[&str], footer: usize, preview: bool) -> Option<Dialog> {
     if labels.len() != r.rows.len() {
         return None;
     }
+    let details = if preview {
+        Vec::new()
+    } else {
+        let end = (r.first..footer)
+            .find(|&i| is_rule(lines[i]) || is_scrolled(lines[i]))
+            .unwrap_or(footer);
+        dialog::descriptions(&lines[r.first..end], MARKER)
+    };
     let options = r
         .rows
         .iter()
@@ -237,6 +257,10 @@ fn question(lines: &[&str], footer: usize, preview: bool) -> Option<Dialog> {
             let excluded =
                 !answerable || label.starts_with("Type something") || label == "Chat about this";
             DialogOption {
+                detail: details
+                    .get(number as usize - 1)
+                    .filter(|s| !s.is_empty() && *s != label)
+                    .cloned(),
                 number,
                 label: label.to_owned(),
                 is_deny: false,
@@ -286,6 +310,7 @@ fn review(lines: &[&str]) -> Option<Dialog> {
         .rows
         .iter()
         .map(|&(number, label)| DialogOption {
+            detail: None,
             number,
             label: label.to_owned(),
             is_deny: label == REVIEW_ROWS[1],
@@ -319,6 +344,7 @@ fn permission(lines: &[&str], footer: usize) -> Option<Dialog> {
         .rows
         .iter()
         .map(|&(number, label)| DialogOption {
+            detail: None,
             number,
             label: label.to_owned(),
             is_deny: label == "No",
@@ -359,6 +385,7 @@ fn plan(lines: &[&str], footer: usize) -> Option<Dialog> {
         .rows
         .iter()
         .map(|&(number, label)| DialogOption {
+            detail: None,
             number,
             label: label.to_owned(),
             is_deny: false,
@@ -454,6 +481,19 @@ mod tests {
         // Without its tab row it is only a list.
         let no_tab = grouped("question-single-long").replace("☐ Hub restart", "Hub restart");
         assert!(!matches!(recognise(&no_tab), Recognised::Dialog(d) if d.actionable));
+    }
+
+    #[test]
+    fn a_wrapped_footer_keeps_the_group_and_checked_boxes_are_read_only() {
+        let text = grouped("question-multi-1").replace("· Esc to cancel", "·\n  Esc to cancel");
+        let d = dialog(&text);
+        assert!(d.actionable && d.options[0].provisional);
+        assert_eq!(d.options[0].detail.as_deref(), Some("Small size"));
+        let checked = grouped("question-mixed-multiselect").replace("[ ]", "[x]");
+        assert!(!dialog(&checked).actionable);
+        let hidden =
+            current("question-long-80x30").replace("↑/↓ to navigate", "Tab/Arrow keys to navigate");
+        assert!(!dialog(&hidden).actionable);
     }
 
     #[test]

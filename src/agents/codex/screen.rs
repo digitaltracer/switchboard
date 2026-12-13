@@ -162,7 +162,8 @@ fn question_title(line: &str) -> Option<(u32, u32)> {
 /// One question of Plan mode's question dialog. Enter on a row answers it and moves to the
 /// next question, or submits them all from the last.
 fn question(text: &str) -> Option<Recognised> {
-    let lines = dialog::lines(text);
+    let mut lines = dialog::lines(text);
+    dialog::join_footer(&mut lines, QUESTION_FOOTERS);
     let footer = lines.len().checked_sub(1)?;
     if !QUESTION_FOOTERS.contains(&lines[footer]) {
         return None;
@@ -181,13 +182,17 @@ fn question(text: &str) -> Option<Recognised> {
     } else {
         ask.join("\n")
     };
+    let details = dialog::descriptions(&lines[r.first..footer], MARKER);
     let options = r
         .rows
         .iter()
         .map(|&(number, row)| {
             // A row's description follows its label on the same line.
-            let label = row.split("  ").next().unwrap_or(row);
+            let (label, inline) = row.split_once("  ").unwrap_or((row, ""));
+            let detail = format!("{} {}", inline.trim(), details[number as usize - 1]);
             DialogOption {
+                detail: (!detail.trim().is_empty() && label != QUESTION_OTHER)
+                    .then(|| detail.trim().to_owned()),
                 number,
                 label: label.to_owned(),
                 is_deny: false,
@@ -238,6 +243,7 @@ fn exact(text: &str) -> Option<Recognised> {
         .rows
         .iter()
         .map(|&(number, label)| DialogOption {
+            detail: None,
             number,
             label: label.to_owned(),
             is_deny: number == 3,
@@ -525,6 +531,18 @@ mod tests {
         assert_eq!(
             offered(&dialog_165(&fixture_169("question-multi-3"))),
             ["Red", "Green", "Blue"]
+        );
+    }
+
+    #[test]
+    fn only_exact_wrapped_footers_keep_the_group_action() {
+        let text =
+            fixture_169("question-multi-1").replace("| esc to interrupt", "|\n  esc to interrupt");
+        let d = dialog_165(&text);
+        assert!(d.actionable && d.options[0].provisional);
+        assert_eq!(d.options[0].detail.as_deref(), Some("Choose small."));
+        assert!(
+            !matches!(recognise(&text.replace("interrupt", "quit")), Recognised::Dialog(d) if d.actionable)
         );
     }
 

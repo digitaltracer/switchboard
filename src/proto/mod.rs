@@ -398,6 +398,9 @@ pub struct DialogView {
 pub struct DialogOptionView {
     pub id: String,
     pub label: String,
+    /// Explanation shown under the option, when available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
     /// SHA-256 hex of `label`, which an answer repeats.
     pub label_sha256: String,
     pub is_deny: bool,

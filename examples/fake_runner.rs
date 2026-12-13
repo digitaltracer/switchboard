@@ -102,7 +102,10 @@ fn dialog(agent: &str, answered: bool) -> Value {
     let d = match agent {
         "crm/orchestrator" => json!({
             "kind": "question", "prompt": "Which colour should the banner be?", "occurrence": "occ-q",
-            "options": [option("q1", "Red", false, true), option("q2", "Blue", false, true),
+            "options": [option("q1", "Red", false, true), {
+                            "id": "q2", "label": "Blue", "label_sha256": hex::encode(Sha256::digest(b"Blue")),
+                            "is_deny": false, "offered": true, "detail": "Match the navigation bar."
+                        },
                         option("q3", "Type something.", false, false)],
             "selected": "q1", "answerable": true,
         }),

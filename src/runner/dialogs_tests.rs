@@ -55,7 +55,7 @@ struct State {
     entered: Vec<String>,
     /// Changes on the first arrow.
     on_arrow: Option<OnArrow>,
-    call: Option<String>,
+    call: Option<PendingCall>,
     /// A group's later screens with their row counts: Enter shows the next, still blocked.
     next: std::collections::VecDeque<(String, u32)>,
     /// The screen a left arrow shows, with its row count.
@@ -122,7 +122,7 @@ impl DialogIo for Arc<Fake> {
         })
     }
 
-    async fn pending_call(&self) -> Option<String> {
+    async fn pending_call(&self) -> Option<PendingCall> {
         self.0.lock().unwrap().call.clone()
     }
 
@@ -431,9 +431,15 @@ async fn a_claude_question_is_answered_across_its_description_lines() {
 #[tokio::test(start_paused = true)]
 async fn identical_dialogs_differ_by_their_call_ids() {
     let io = Fake::codex();
-    io.0.lock().unwrap().call = Some("call_a".into());
+    io.0.lock().unwrap().call = Some(PendingCall {
+        id: "call_a".into(),
+        questions: vec![],
+    });
     let a = look(&io).await.unwrap().occurrence;
-    io.0.lock().unwrap().call = Some("call_b".into());
+    io.0.lock().unwrap().call = Some(PendingCall {
+        id: "call_b".into(),
+        questions: vec![],
+    });
     let b = look(&io).await.unwrap().occurrence;
     assert_ne!(a, b);
     // The marker and footer follow the selection; the occurrence doesn't.
@@ -867,4 +873,130 @@ async fn an_answer_and_a_step_back_return_what_the_screen_then_shows() {
         .await
         .unwrap();
     assert!(view(&after, &never, &Answered::default()).is_none());
+}
+
+#[tokio::test]
+async fn a_clipped_question_recovers_matching_options_for_display_only() {
+    let screen = fixture("core/claude-2.1.332", "question-long-80x24");
+    let io = Fake::new("claude", screen, '❯', 6, String::new());
+    let question: LoggedQuestion = serde_json::from_value(serde_json::json!({
+        "question": "How should we onboard new users?",
+        "options": [
+            {"label":"A tour", "description":"Walk through the app"},
+            {"label":"An empty page"},
+            {"label":"Interactive demo mode that lets people explore sample sessions before connecting a real install"},
+            {"label":"Adaptive checklist on the home screen that tracks setup progress and lets users finish in any order"}
+        ]
+    }))
+    .unwrap();
+    io.0.lock().unwrap().call = Some(PendingCall {
+        id: "c1".into(),
+        questions: vec![question.clone()],
+    });
+    let shown = display(&io).await.unwrap();
+    assert_eq!(shown.occurrence, look(&io).await.unwrap().occurrence);
+    let v = view(&shown, &never, &Answered::default()).unwrap();
+    assert_eq!(v.prompt, question.question);
+    assert_eq!(v.options[0].detail.as_deref(), Some("Walk through the app"));
+    assert!(!v.answerable && !v.back && v.selected.is_none());
+    assert!(v.options.iter().all(|o| !o.offered));
+    let err = answer(&io, &never, &Answered::default(), &request(&v, 0))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::DialogChanged);
+    assert!(io.sent().is_empty());
+
+    // Two questions with identical visible options are ambiguous.
+    io.0.lock()
+        .unwrap()
+        .call
+        .as_mut()
+        .unwrap()
+        .questions
+        .push(question);
+    let d = display(&io).await.unwrap().dialog.unwrap();
+    assert!(!d.actionable && !d.prompt.contains("onboard new users"));
+    assert!(d.prompt.contains("Adaptive checklist"));
+}
+
+#[tokio::test]
+async fn a_blocked_unknown_layout_shows_a_masked_excerpt_without_creating_an_answer() {
+    let io = Fake::new(
+        "codex",
+        "Choose a theme\n• Light\n• Dark\npassword=hunter2".into(),
+        '›',
+        0,
+        String::new(),
+    );
+    let shown = display(&io).await.unwrap();
+    let v = view(&shown, &never, &Answered::default()).unwrap();
+    assert!(v.prompt.contains("• Dark") && v.prompt.contains("[redacted]"));
+    assert!(!v.prompt.contains("hunter2"));
+    assert!(!v.answerable && v.options.is_empty() && v.selected.is_none());
+    assert!(look(&io).await.unwrap().dialog.is_none());
+    io.0.lock().unwrap().process.blocked = false;
+    assert!(display(&io).await.unwrap().dialog.is_none());
+}
+
+#[tokio::test]
+async fn a_scrolled_title_is_never_blank_and_requires_matching_options() {
+    let io = Fake::new(
+        "claude",
+        fixture("core/claude-2.1.332", "question-long-80x30"),
+        '❯',
+        6,
+        String::new(),
+    );
+    let d = display(&io).await.unwrap().dialog.unwrap();
+    assert!(d.actionable && !d.prompt.is_empty());
+    assert!(
+        d.options[0]
+            .detail
+            .as_ref()
+            .unwrap()
+            .ends_with("throughout.")
+    );
+    let options = d
+        .options
+        .iter()
+        .take(4)
+        .map(|o| serde_json::json!({"label":o.label}))
+        .collect::<Vec<_>>();
+    let q =
+        serde_json::from_value(serde_json::json!({"question":"Which layout?", "options":options}))
+            .unwrap();
+    io.0.lock().unwrap().call = Some(PendingCall {
+        id: "c1".into(),
+        questions: vec![q],
+    });
+    let d = display(&io).await.unwrap().dialog.unwrap();
+    assert_eq!(d.prompt, "Which layout?");
+    io.0.lock().unwrap().call.as_mut().unwrap().questions[0].options[1].label = "Unrelated".into();
+    assert_ne!(
+        display(&io).await.unwrap().dialog.unwrap().prompt,
+        "Which layout?"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_changed_submission_footer_prevents_enter() {
+    let io = Fake::new(
+        "codex",
+        fixture("core/codex-0.169.0", "question-multi-1"),
+        '›',
+        3,
+        String::new(),
+    );
+    let (_, v) = seen(&io).await;
+    io.0.lock().unwrap().on_arrow = Some(Box::new(|s| {
+        s.dialog = s
+            .dialog
+            .as_ref()
+            .map(|t| t.replace("enter to submit answer", "enter to submit all"));
+    }));
+    let err = answer(&io, &never, &Answered::default(), &request(&v, 1))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::DialogChanged);
+    assert_eq!(io.enters(), 0);
 }

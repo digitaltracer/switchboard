@@ -83,7 +83,7 @@ struct Entry {
     ino: u64,
     searched: Instant,
     /// The dialog check's pending call, by the log's stamp when it was parsed.
-    pending: Option<(Stamp, Option<String>)>,
+    pending: Option<(Stamp, Option<transcript::PendingCall>)>,
 }
 
 pub struct LogCache {
@@ -289,7 +289,7 @@ impl LogCache {
 
     /// The pending tool call in `log`, parsed again only when the log changed. Kept with the
     /// pane's entry, so it goes when the entry does; a pane without one parses each time.
-    pub fn pending_call(&self, key: &Key, log: &Path) -> Option<String> {
+    pub fn pending_call(&self, key: &Key, log: &Path) -> Option<transcript::PendingCall> {
         let before = Stamp::of(log)?;
         {
             let entries = self.entries.lock().unwrap();

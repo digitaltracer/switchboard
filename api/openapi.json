@@ -3833,6 +3833,13 @@
           "label": {
             "type": "string"
           },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Explanation shown under the option, when available."
+          },
           "label_sha256": {
             "type": "string",
             "description": "SHA-256 hex of `label`; an answer signs and repeats it."

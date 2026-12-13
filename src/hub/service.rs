@@ -4096,6 +4096,7 @@ fn remask(view: &mut DialogView) {
     view.prompt = redact_str(&view.prompt);
     for o in &mut view.options {
         o.label = redact_str(&o.label);
+        o.detail = o.detail.as_deref().map(redact_str);
     }
     for s in &mut view.steps {
         s.label = redact_str(&s.label);

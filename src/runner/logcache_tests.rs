@@ -299,7 +299,10 @@ fn an_unchanged_log_is_parsed_once_for_the_same_pending_call() {
     for _ in 0..4 {
         assert_eq!(c.pending_call(&key, &log), transcript::pending_call(&log));
     }
-    assert_eq!(c.pending_call(&key, &log).as_deref(), Some("toolu_A"));
+    assert_eq!(
+        c.pending_call(&key, &log).map(|c| c.id).as_deref(),
+        Some("toolu_A")
+    );
     assert_eq!(c.parses(), 1);
 }
 
@@ -308,7 +311,10 @@ fn a_grown_log_is_parsed_again() {
     let d = dirs();
     let (c, log) = pending_rig(&d);
     let key = claude("t1").key();
-    assert_eq!(c.pending_call(&key, &log).as_deref(), Some("toolu_A"));
+    assert_eq!(
+        c.pending_call(&key, &log).map(|c| c.id).as_deref(),
+        Some("toolu_A")
+    );
     tick();
     let result = json!({"type": "user", "uuid": "u1", "message": {"content": [
         {"type": "tool_result", "tool_use_id": "toolu_A", "content": "ok"}]}});
@@ -324,10 +330,16 @@ fn a_same_length_rewrite_is_parsed_again() {
     let d = dirs();
     let (c, log) = pending_rig(&d);
     let key = claude("t1").key();
-    assert_eq!(c.pending_call(&key, &log).as_deref(), Some("toolu_A"));
+    assert_eq!(
+        c.pending_call(&key, &log).map(|c| c.id).as_deref(),
+        Some("toolu_A")
+    );
     tick();
     std::fs::write(&log, tool_use("toolu_B")).unwrap();
-    assert_eq!(c.pending_call(&key, &log).as_deref(), Some("toolu_B"));
+    assert_eq!(
+        c.pending_call(&key, &log).map(|c| c.id).as_deref(),
+        Some("toolu_B")
+    );
 }
 
 #[test]
@@ -338,8 +350,14 @@ fn the_pending_call_goes_with_its_pane() {
     c.pending_call(&key, &log);
     c.retain(Path::new("/herdr.sock"), &HashSet::new());
     // With no entry the call is still read, just not kept.
-    assert_eq!(c.pending_call(&key, &log).as_deref(), Some("toolu_A"));
-    assert_eq!(c.pending_call(&key, &log).as_deref(), Some("toolu_A"));
+    assert_eq!(
+        c.pending_call(&key, &log).map(|c| c.id).as_deref(),
+        Some("toolu_A")
+    );
+    assert_eq!(
+        c.pending_call(&key, &log).map(|c| c.id).as_deref(),
+        Some("toolu_A")
+    );
     assert_eq!(c.parses(), 3);
 }
 

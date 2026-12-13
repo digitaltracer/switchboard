@@ -1604,6 +1604,9 @@ pub struct DialogStep {
 pub struct DialogOption {
     pub id: String,
     pub label: String,
+    /// Explanation shown under the option, when available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
     /// SHA-256 hex of `label`; an answer signs and repeats it.
     pub label_sha256: String,
     /// Choosing it needs no signature.
@@ -1631,6 +1634,7 @@ impl From<DialogView> for Dialog {
                 .map(|o| DialogOption {
                     id: o.id,
                     label: o.label,
+                    detail: o.detail,
                     label_sha256: o.label_sha256,
                     is_deny: o.is_deny,
                     offered: o.offered,

@@ -29,6 +29,7 @@ const MAX_ITEMS: usize = 300;
 /// The most of a message's text kept; a longer one is cut there and ends in "…".
 pub const MAX_TEXT: usize = 16_000;
 const MAX_INPUT: usize = 2_000;
+const MAX_QUESTION_INPUT: usize = 64 * 1024;
 const MAX_OUTPUT: usize = 4_000;
 
 /// The session a running Claude is on, from the record it keeps at `<claude dir>/sessions/<pid>.json`
@@ -180,6 +181,25 @@ pub fn read_page(
     after: Option<u64>,
     before: Option<u64>,
 ) -> io::Result<TranscriptPage> {
+    let mut page = read_with_questions(path, after, before)?;
+    for item in &mut page.items {
+        if matches!(
+            item.tool.as_deref(),
+            Some("AskUserQuestion" | "request_user_input")
+        ) && let Some(input) = &mut item.input
+            && input.len() > MAX_INPUT
+        {
+            *input = clip(input, MAX_INPUT);
+        }
+    }
+    Ok(page)
+}
+
+fn read_with_questions(
+    path: &Path,
+    after: Option<u64>,
+    before: Option<u64>,
+) -> io::Result<TranscriptPage> {
     let mut file = File::open(path)?;
     let len = file.metadata()?.len();
     if let Some(a) = after
@@ -223,12 +243,46 @@ pub fn read_page(
     }
 }
 
-/// The id of the latest tool call if it has no result yet: Claude's tool_use id or Codex's
-/// call_id, for the dialog that call is waiting at.
-pub fn pending_call(path: &Path) -> Option<String> {
-    let page = read_page(path, None, None).ok()?;
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingCall {
+    pub id: String,
+    pub questions: Vec<LoggedQuestion>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+pub struct LoggedQuestion {
+    pub question: String,
+    pub options: Vec<LoggedOption>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+pub struct LoggedOption {
+    pub label: String,
+    pub description: Option<String>,
+}
+
+/// Keep only masked display fields from the latest unresolved call, before transcript clipping.
+pub fn pending_call(path: &Path) -> Option<PendingCall> {
+    let page = read_with_questions(path, None, None).ok()?;
     let last = page.items.iter().rev().find(|i| i.kind == "tool")?;
-    (!last.done).then(|| last.id.clone())
+    if last.done {
+        return None;
+    }
+    let questions = match last.tool.as_deref() {
+        Some("AskUserQuestion" | "request_user_input") => last
+            .input
+            .as_deref()
+            .and_then(|input| serde_json::from_str::<Value>(input).ok())
+            .and_then(|input| {
+                serde_json::from_value(crate::redact::redact(input.get("questions")?)).ok()
+            })
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    Some(PendingCall {
+        id: last.id.clone(),
+        questions,
+    })
 }
 
 /// A message waiting in Claude's queue: where the line that queued it starts, and what it says.
@@ -618,7 +672,11 @@ fn parse<'a>(lines: impl IntoIterator<Item = (u64, &'a str)>) -> Vec<(u64, Trans
                                     removed,
                                     input: Some(clip(
                                         &serde_json::to_string_pretty(&input).unwrap_or_default(),
-                                        MAX_INPUT,
+                                        if name == "AskUserQuestion" {
+                                            MAX_QUESTION_INPUT
+                                        } else {
+                                            MAX_INPUT
+                                        },
                                     )),
                                     ..item(call, "tool", summary(name, &input))
                                 },
@@ -721,7 +779,14 @@ fn codex(
             let (added, removed) = lines.unzip();
             let item = TranscriptItem {
                 tool: Some(name.into()),
-                input: Some(clip(&input, MAX_INPUT)),
+                input: Some(clip(
+                    &input,
+                    if name == "request_user_input" {
+                        MAX_QUESTION_INPUT
+                    } else {
+                        MAX_INPUT
+                    },
+                )),
                 added,
                 removed,
                 ..new(call, "tool", Some(summary))

@@ -915,7 +915,7 @@ impl Sessions {
 
     async fn dialog(&self, agent: &str) -> Result<Value, ProtoError> {
         let p = self.dialog_pane(agent).await?;
-        let seen = dialogs::look(&p.io).await?;
+        let seen = dialogs::display(&p.io).await?;
         let refuse = || self.key_refusal(p.owned.as_ref());
         let view = dialogs::view(&seen, &refuse, &self.answered);
         Ok(

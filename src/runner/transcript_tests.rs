@@ -801,3 +801,45 @@ fn a_queue_further_back_than_a_window_starts_again() {
     assert_eq!(texts, ["new"]);
     assert!(queued_items(&q)[0].id.starts_with("queued:"));
 }
+
+#[test]
+fn pending_questions_survive_transcript_clipping_and_only_keep_masked_display_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.jsonl");
+    let input = json!({"questions":[{"question":"Which layout?", "options":[
+        {"label":"List", "description":"bearer abcdefghi", "preview":"x".repeat(3000)},
+        {"label":"Grid", "description":"Many tiles"}
+    ]}]});
+    for (call, result) in [
+        (
+            assistant(
+                "a",
+                json!([{"type":"tool_use", "id":"abc", "name":"AskUserQuestion", "input":input}]),
+            ),
+            user(
+                "u",
+                json!([{"type":"tool_result","tool_use_id":"abc","content":"ok"}]),
+            ),
+        ),
+        (
+            codex_line(
+                json!({"type":"function_call","call_id":"abc","name":"request_user_input","arguments":input.to_string()}),
+            ),
+            codex_line(json!({"type":"function_call_output","call_id":"abc","output":"ok"})),
+        ),
+    ] {
+        std::fs::write(&path, &call).unwrap();
+        let pending = pending_call(&path).unwrap();
+        assert_eq!(pending.id, "abc");
+        let q = &pending.questions[0];
+        assert_eq!(
+            q.options[0].description.as_deref(),
+            Some("bearer [redacted]")
+        );
+        assert_eq!(q.options[1].label, "Grid");
+        let transcript = read_page(&path, None, None).unwrap();
+        assert!(transcript.items[0].input.as_ref().unwrap().ends_with('…'));
+        std::fs::write(&path, call + &result).unwrap();
+        assert_eq!(pending_call(&path), None);
+    }
+}
