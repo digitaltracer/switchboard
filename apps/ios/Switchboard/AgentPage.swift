@@ -242,7 +242,7 @@ struct AgentPage: View {
                             ApprovalCard(approval: a, session: s) { await refresh() }.padding(.top, 14)
                         }
                     }
-                    if let pane, let w = watch ?? sessionWatch {
+                    if session?.pendingApprovals.isEmpty != false, let pane, let w = watch ?? sessionWatch {
                         WaitingCard(watch: w, ref: pane) { tab = .screen }.padding(.top, 14)
                     }
                     if let t = info?.shownTitle {

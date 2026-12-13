@@ -180,6 +180,8 @@ final class SwitchboardUITests: XCTestCase {
         answer.tap()
         XCTAssertTrue(app.buttons["option-Blue"].waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertTrue(app.buttons["option-Blue"].isEnabled)
+        XCTAssertTrue(app.buttons["option-Blue"].label.contains("Match the navigation bar."))
+        XCTAssertEqual(app.staticTexts["dialog-question"].label, "Which colour should the banner be?")
         XCTAssertFalse(app.buttons["option-Type something."].isEnabled)
         snapshot(app, "agent-question")
         goHome(app)

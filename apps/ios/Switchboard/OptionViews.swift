@@ -25,8 +25,8 @@ struct OptionList: View {
             ForEach(Array(options.enumerated()), id: \.element.id) { i, o in
                 Button { tap(o) } label: {
                     RadioRow(title: o.label, on: selected.contains(o.id), offered: o.offered, first: i == 0) {
-                        if let d = o.detail, !d.isEmpty, d != o.label { Note(text: d) }
-                        if !o.offered { Note(text: "Answered at its terminal, not from the phone") }
+                        if let d = o.detail, !d.isEmpty, d != o.label { Note(text: d, color: Ink.sub).multilineTextAlignment(.leading) }
+                        if !o.offered && options.contains(where: \.offered) { Note(text: "Terminal only") }
                     }
                 }
                 .buttonStyle(.plain)
@@ -84,13 +84,28 @@ final class DialogWatch {
     func follow(_ model: AppModel) async {
         guard model.followKey != nil else { return }
         while !Task.isCancelled {
-            if let hub = model.hub, let d = try? await hub.dialog(machine: machine, agent: agent) {
+            if let hub = model.hub, let d = try? await hub.dialog(machine: machine, agent: agent), !Task.isCancelled {
                 dialog = d.dialog
                 waitingElsewhere = d.dialog == nil && d.waiting == true
                 loaded = true
             }
             try? await Task.sleep(for: .seconds(dialog != nil || waitingElsewhere ? 3 : 5))
         }
+    }
+}
+
+private extension Schemas.Dialog {
+    var excerpt: Bool { kind == "other" && options.isEmpty && !answerable }
+
+    var questionText: String {
+        if prompt.isEmpty { return "The question is above the visible options." }
+        // Codex repeats the current step above the actual question.
+        let lines = prompt.split(separator: "\n", maxSplits: 1)
+        if kind == "question", steps?.isEmpty == false, lines.count == 2,
+           lines[0].wholeMatch(of: /Question [0-9]+\/[0-9]+( \([0-9]+ unanswered\))?/) != nil {
+            return String(lines[1])
+        }
+        return prompt
     }
 }
 
@@ -108,8 +123,10 @@ struct WaitingCard: View {
                     Text(d.steps?.isEmpty == false ? "It has \(d.steps?.filter { !$0.label.lowercased().hasPrefix("submit") }.count ?? 0) questions" : "It's waiting for you")
                         .font(Face.title).foregroundStyle(Ink.warn)
                 }
-                Text(d.prompt).font(Face.say).foregroundStyle(Ink.ink).fixedSize(horizontal: false, vertical: true)
-                NavigationLink(value: ref) { Text(d.answerable ? "Answer" : "See the question") }
+                Text(d.questionText)
+                    .font(d.excerpt ? Face.mono(13) : Face.say)
+                    .foregroundStyle(Ink.ink).lineLimit(5).fixedSize(horizontal: false, vertical: true)
+                NavigationLink(value: ref) { Text(d.answerable ? "Answer" : d.excerpt ? "View terminal text" : "See the question") }
                     .buttonStyle(BigButtonStyle())
                     .accessibilityIdentifier("answerDialog")
             }
@@ -121,7 +138,7 @@ struct WaitingCard: View {
                     StatusGlyph(glyph: .need)
                     Text("It's waiting for you").font(Face.title).foregroundStyle(Ink.warn)
                 }
-                Note(text: "On something the phone can't show as options. Look at its screen, or answer it at the machine.", color: Ink.sub)
+                Note(text: "Open the live screen to see what the agent needs.", color: Ink.sub)
                 Button("See its screen", action: screen).buttonStyle(BigButtonStyle(kind: .outline))
             }
             .accessibilityElement(children: .contain)
@@ -140,6 +157,8 @@ struct DecisionPage: View {
     @State private var dialog: Schemas.Dialog?
     @State private var waitingElsewhere = false
     @State private var loaded = false
+    @State private var revision = 0
+    @State private var readFailed = false
     @State private var busy = false
     @State private var result: String?
     /// The option picked on the phone, sent only with the button.
@@ -177,45 +196,58 @@ struct DecisionPage: View {
                 }
                 .padding(.top, 6)
                 if let steps = dialog.steps, !steps.isEmpty { StepTabs(steps: steps).padding(.top, 16) }
-                let (question, detail) = Self.split(dialog.prompt)
-                Headline(last != nil ? "Ready to submit your answers?" : question)
-                    .stateStyle(size: 30)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 22)
+                let (question, detail) = dialog.kind == "question" ? (dialog.questionText, nil) : Self.split(dialog.prompt)
+                if dialog.excerpt {
+                    CodeBlock(text: dialog.prompt, wraps: true).padding(.top, 16)
+                } else {
+                    Text(last != nil ? "Ready to submit your answers?" : question)
+                        .font(Face.geist(18, .semibold))
+                        .foregroundStyle(Ink.ink)
+                        .lineSpacing(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 16)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("dialog-question")
+                }
                 if last != nil, dialog.prompt != "Ready to submit your answers?" {
                     Note(text: dialog.prompt, color: Ink.sub).padding(.top, 10)
-                } else if let detail {
+                } else if let detail, !dialog.excerpt {
                     if permission { CodeBlock(text: detail, wraps: true).padding(.top, 18) } else { Note(text: detail, color: Ink.sub).padding(.top, 10) }
                 }
-                if last == nil {
+                if last == nil && !dialog.excerpt {
                     OptionList(
                         options: dialog.options.map {
-                            OptionItem(id: $0.id, label: $0.label, offered: $0.offered && dialog.answerable, isDeny: $0.isDeny)
+                            OptionItem(id: $0.id, label: $0.label, detail: $0.detail, offered: $0.offered && dialog.answerable, isDeny: $0.isDeny)
                         },
                         selected: Set([picked].compactMap { $0 }),
                         disabled: busy
                     ) { o in picked = o.id }
-                    .padding(.top, 22)
+                    .padding(.top, 10)
                     Hairline()
-                } else if let steps = dialog.steps {
+                } else if last != nil, let steps = dialog.steps {
                     VStack(spacing: 0) {
                         ForEach(Array(steps.filter(\.answered).enumerated()), id: \.offset) { i, s in
                             Row(title: s.label, subtitle: "Answered", first: i == 0)
                         }
                     }
-                    .padding(.top, 22)
+                    .padding(.top, 10)
                     Hairline()
                 }
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 24)
         }
+        .id(dialog.occurrenceId)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("dialog-card")
         VStack(alignment: .leading, spacing: 10) {
-            Note(text: dialog.answerable ? Self.hint(dialog) : Self.why(dialog.reason))
+            if readFailed {
+                Note(text: "Couldn’t refresh this question. Retrying…", color: Ink.warn)
+            } else {
+                Note(text: dialog.answerable ? Self.hint(dialog) : Self.why(dialog.reason))
+            }
             if let result { Note(text: result, color: Ink.sub).accessibilityIdentifier("dialog-result") }
-            if dialog.answerable { buttons(dialog, last: last) }
+            if dialog.answerable { buttons(dialog, last: last).disabled(readFailed) }
         }
         .padding(.horizontal, 20)
         .padding(.bottom, 12)
@@ -268,12 +300,12 @@ struct DecisionPage: View {
     private var empty: some View {
         VStack(alignment: .leading, spacing: 12) {
             if !loaded {
-                StateRow(text: "Reading its screen…", busy: true)
+                StateRow(text: readFailed ? "Couldn’t read the screen. Retrying…" : "Reading its screen…", busy: true)
             } else if waitingElsewhere {
-                Headline("It's waiting on something else.").stateStyle(size: 30).fixedSize(horizontal: false, vertical: true)
-                Note(text: "Switchboard can't show it as options here. Look at its screen, or answer it at the machine.", color: Ink.sub)
+                Text("Waiting for input").font(Face.title)
+                Note(text: "Go back and open Screen to see the terminal.", color: Ink.sub)
             } else {
-                Headline("Nothing to answer now.").stateStyle(size: 30)
+                Text("Nothing to answer now.").font(Face.title)
             }
             if let result { Note(text: result, color: Ink.sub).accessibilityIdentifier("dialog-result") }
             Spacer()
@@ -313,7 +345,7 @@ struct DecisionPage: View {
         switch reason {
         case "hooked": return "Answer it as the approval on its session."
         case "answered": return "Already answered from the phone."
-        case "read_only": return "This kind of question can't be answered from the phone. Answer it at its terminal."
+        case "read_only": return "Read only. Answer in the agent’s terminal."
         case "hook_pending", "hook_failed": return "Its approval is being handled; answer it at its terminal if it stays."
         default: return "Answer it at its terminal, on its machine."
         }
@@ -321,8 +353,11 @@ struct DecisionPage: View {
 
     private func load() async {
         guard let hub = model.hub, !busy else { return }
-        // A failed read keeps what is shown.
-        guard let d = try? await hub.dialog(machine: ref.machine, agent: ref.agent) else { return }
+        let started = revision
+        let response = try? await hub.dialog(machine: ref.machine, agent: ref.agent)
+        guard !Task.isCancelled, !busy, revision == started else { return }
+        readFailed = response == nil
+        guard let d = response else { return }
         if d.dialog?.occurrenceId != dialog?.occurrenceId {
             if dialog != nil, d.dialog != nil { result = nil }
             picked = nil
@@ -335,6 +370,8 @@ struct DecisionPage: View {
 
     private func back() async {
         guard let hub = model.hub, let dialog else { return }
+        guard !busy, !readFailed else { return }
+        revision += 1
         busy = true
         var shown = false
         do {
@@ -360,6 +397,8 @@ struct DecisionPage: View {
 
     private func answer(_ id: String) async {
         guard let hub = model.hub, let dialog, let option = dialog.options.first(where: { $0.id == id }) else { return }
+        guard !busy, !readFailed else { return }
+        revision += 1
         busy = true
         var shown = false
         do {
