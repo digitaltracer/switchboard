@@ -3,7 +3,7 @@
 //! Each test starts its own core under a unique HC_SESSION, with every HC_ variable of the
 //! caller's own core removed, then stops it and deletes its state folder. Worktrees go to a temp
 //! folder. The Claude runs pre-trust a scratch repo in ~/.claude.json and remove that key after.
-//! The rename test needs no agent and no account: SWITCHBOARD_LIVE_HC=1 alone runs it.
+//! The rename and close tests need no agent and no account: SWITCHBOARD_LIVE_HC=1 alone runs them.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -919,5 +919,46 @@ async fn renames_are_layout_writes_a_real_core_takes() {
     let second = run(json!({ "herdr.space": "sp1", "herdr.seen": "0" })).await;
     assert_eq!(second["labels"]["herdr.space"], "sp1");
     assert!(second["labels"].get("herdr.tab").is_none());
+    drop(l.core_process);
+}
+
+#[tokio::test]
+async fn a_closed_agent_is_killed_and_removed_by_a_real_core() {
+    if !std::env::var("SWITCHBOARD_LIVE_HC").is_ok_and(|v| v == "1") {
+        eprintln!("skipped: SWITCHBOARD_LIVE_HC=1");
+        return;
+    }
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = tempfile::tempdir().unwrap();
+    let bin = scratch.path().join("claude");
+    std::fs::write(&bin, "#!/bin/sh\nexec sleep 600\n").unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let l = live(scratch.path().join("claude.json")).await;
+    let client = l.core.client();
+    let t = client
+        .call(
+            "terminal.run",
+            json!({ "argv": [bin], "cwd": scratch.path(), "no_parent": true }),
+        )
+        .await
+        .unwrap();
+    let address = t["address"].as_str().unwrap().to_owned();
+    wait_until("listed as closable", || {
+        l.core
+            .facts()
+            .is_some_and(|f| f.iter().any(|f| f.target == address && f.can_close))
+    })
+    .await;
+
+    let v = l
+        .sessions
+        .handle(Op::CloseAgent {
+            agent: format!("hc/{address}"),
+        })
+        .await
+        .unwrap();
+    assert_eq!(v, json!({ "closed": true }));
+    let gone = client.get(&address).await.unwrap_err();
+    assert_eq!(gone.kind(), Some("not_found"), "{gone:?}");
     drop(l.core_process);
 }

@@ -89,6 +89,7 @@ impl Script {
             can_rename: false,
             error: false,
             own_name: None,
+            can_close: false,
         });
     }
 

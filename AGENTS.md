@@ -89,7 +89,7 @@ Each test file's header says what it needs.
   - `herdrs.rs` is every Herdr session on the machine.
   - `backend.rs` is the runner's own view of an agent server (a Herdr session or herdr-core), so callers don't read either one's types.
   - `core_watch.rs` mirrors herdr-core and lists its agents as `hc/<name>`; `core_sessions.rs` starts sessions there (`new_sessions` in the runner config), in a new space or one the owner names.
-  - `manage.rs` renames an agent, a space or a session's tab when the owner asks from the phone: one API call, or one compare-and-set write of a `name` in the app's layout. It sends no keys.
+  - `manage.rs` renames an agent, a space or a session's tab when the owner asks from the phone: one API call, or one compare-and-set write of a `name` in the app's layout. It also closes an agent Switchboard didn't start in the Herdr app (`terminal.kill`, then `terminal.rm`), leaving worktrees alone. It sends no keys.
   - `sessions.rs` covers worktrees and the agent lifecycle.
   - `hooks.rs` is the hook endpoint.
   - `codex.rs` and `dialogs.rs` are the only key paths: Codex's own startup and deny keys, and the owner's chosen option on a recognised dialog.

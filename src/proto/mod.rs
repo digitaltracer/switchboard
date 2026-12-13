@@ -25,6 +25,8 @@ pub const CAP_START_BACKEND: &str = "start_backend";
 /// A runner that lists `space_id` and `can_rename`, takes `space` on `Op::StartSession`, and
 /// answers `Op::RenameAgent`, `Op::RenameSpace` and `Op::RenameSessionTab`.
 pub const CAP_MANAGE: &str = "manage";
+/// A runner that lists `can_close` and answers `Op::CloseAgent`.
+pub const CAP_CLOSE: &str = "close";
 
 /// Where one session starts: a Herdr TUI session of its own, or the Herdr app (herdr-core).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -252,6 +254,12 @@ pub enum Op {
         agent: String,
         name: String,
     },
+    /// Closes an agent Switchboard didn't start, in the Herdr app: its terminal ends and its
+    /// pane closes. Worktrees and branches are left alone. Returns `{ "closed": true }`.
+    /// `CAP_CLOSE`.
+    CloseAgent {
+        agent: String,
+    },
     /// Renames a Herdr app space or a Herdr workspace, by the id the listing gave.
     /// Returns `{ "name": … }`. `CAP_MANAGE`.
     RenameSpace {
@@ -298,7 +306,8 @@ impl Op {
             | Op::Transcript { agent, .. }
             | Op::Skills { agent }
             | Op::Dialog { agent }
-            | Op::RenameAgent { agent, .. } => Some(agent),
+            | Op::RenameAgent { agent, .. }
+            | Op::CloseAgent { agent } => Some(agent),
             _ => None,
         }
     }
@@ -441,6 +450,9 @@ pub struct AgentSummary {
     /// Untrusted text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub own_name: Option<String>,
+    /// `Op::CloseAgent` can close it. `CAP_CLOSE`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_close: bool,
 }
 
 /// One agent from `Op::Activity`: the first line of the last thing it said or did, masked.

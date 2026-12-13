@@ -2327,6 +2327,69 @@ async fn a_herdr_app_agent_is_renamed_by_its_tab_and_only_when_it_owns_one() {
 }
 
 #[tokio::test]
+async fn a_herdr_app_agent_is_closed_with_its_pane_and_a_shell_never_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let (r, fake) = core_rig(dir);
+    // As the owner starts one: `claude` typed into the pane's login shell.
+    let agent = fake.add(
+        json!({ "argv": ["/bin/zsh", "-l"], "cwd": "/w", "reported": true,
+        "status": { "state": "idle", "app": "claude-code" },
+        "foreground": { "pid": 5001, "name": "claude", "argv": ["claude"], "cwd": "/w" } }),
+    );
+    fake.add(json!({ "argv": ["/bin/zsh"], "name": "sh" }));
+    let listed: Vec<crate::proto::AgentSummary> =
+        serde_json::from_value(r.sessions.handle(Op::Agents).await.unwrap()).unwrap();
+    assert_eq!(
+        listed
+            .iter()
+            .map(|a| (a.name.as_str(), a.can_close))
+            .collect::<Vec<_>>(),
+        [(format!("hc/{agent}").as_str(), true)]
+    );
+
+    let close = |a: &str| Op::CloseAgent { agent: a.into() };
+    for (a, code) in [
+        ("hc/sh", ErrorCode::NotFound),
+        ("hc/t99", ErrorCode::NotFound),
+        ("main/worker", ErrorCode::BadRequest),
+    ] {
+        let e = r.sessions.handle(close(a)).await.unwrap_err();
+        assert_eq!(e.code, code, "{a}: {e:?}");
+    }
+    assert!(requests_of(&fake, "terminal.kill").is_empty());
+
+    let v = r
+        .sessions
+        .handle(close(&format!("hc/{agent}")))
+        .await
+        .unwrap();
+    assert_eq!(v, json!({ "closed": true }));
+    assert_eq!(
+        requests_of(&fake, "terminal.kill"),
+        [json!({ "terminal": agent })]
+    );
+    assert_eq!(
+        requests_of(&fake, "terminal.rm"),
+        [json!({ "terminal": agent })]
+    );
+    assert!(fake.terminal(&agent).is_none(), "its pane is gone");
+    let e = r
+        .sessions
+        .handle(close(&format!("hc/{agent}")))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::NotFound);
+
+    let sent = fake.methods();
+    for typed in ["terminal.send", "terminal.keys", "terminal.interrupt"] {
+        assert!(
+            !sent.contains(&typed.to_owned()),
+            "a close never does {typed}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_layout_someone_keeps_writing_is_retried_then_reported() {
     use crate::hc::fake::Script;
     let dir = tempfile::tempdir().unwrap();

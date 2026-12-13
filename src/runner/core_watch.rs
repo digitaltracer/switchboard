@@ -482,6 +482,7 @@ pub fn listing<'a>(
                     .and_then(|id| local_space(spaces, id))
                     .map(|s| s.id.clone()),
                 can_rename: own_tab(t, spaces).is_some(),
+                can_close: true,
                 tab: tab_name(t, spaces),
                 identity: Some(identity),
                 reported_session: None,

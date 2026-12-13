@@ -1,6 +1,7 @@
 //! Renames the owner asks for from the phone: an agent Switchboard didn't start, a space, and
 //! the tab of a session in the Herdr app. Each is one API call or one compare-and-set write of
-//! a `name` in the app's layout. Nothing here types into a terminal.
+//! a `name` in the app's layout. Also closing an agent Switchboard didn't start in the Herdr
+//! app. Nothing here types into a terminal.
 
 use serde_json::{Value, json};
 
@@ -153,6 +154,44 @@ impl Sessions {
                 Ok(json!({ "name": qualified(Some(core_watch::SERVER), name) }))
             }
         }
+    }
+
+    /// Closes an agent Switchboard didn't start, in the Herdr app: its terminal ends, so its
+    /// shell and pane go too. Its worktree and branch are left alone.
+    pub(super) async fn close_agent(&self, agent: &str) -> Result<Value, ProtoError> {
+        let (server, target, owned) = self.resolve_agent(agent);
+        if owned.is_some() {
+            return Err(err(
+                ErrorCode::BadRequest,
+                format!("{agent} is a Switchboard session; stop the session"),
+            ));
+        }
+        let Server::Core(core) = &server else {
+            return Err(err(
+                ErrorCode::BadRequest,
+                "only an agent in the Herdr app can be closed from the phone",
+            ));
+        };
+        let not_found = || err(ErrorCode::NotFound, format!("no agent {agent}"));
+        let listed = server.agent(target).await.map_err(|_| not_found())?;
+        let client = core.client();
+        // The mirror may lag: the same process must still be an agent there now, never a shell.
+        let now = client.get(&listed.target).await.map_err(|_| not_found())?;
+        if core
+            .fresh(&now)
+            .is_none_or(|f| f.identity != listed.identity)
+        {
+            return Err(not_found());
+        }
+        client
+            .kill(&now.address)
+            .await
+            .map_err(|e| super::sessions::backend_err(e.into()))?;
+        // An ended terminal the app still shows is harmless; the owner closes it at the Mac.
+        if let Err(e) = client.rm(&now.address).await {
+            tracing::warn!(address = %now.address, error = %e, "removing a closed agent's terminal");
+        }
+        Ok(json!({ "closed": true }))
     }
 
     /// Renames a Herdr app space or a Herdr workspace, by the id the listing gave.

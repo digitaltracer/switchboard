@@ -40,6 +40,8 @@ pub fn summaries(facts: Vec<Facts>, sessions: &HashMap<String, String>) -> Vec<A
                 own_name: a.own_name,
                 // A session is renamed in the hub; its agent's own name never changes.
                 can_rename: a.can_rename && session_id.is_none(),
+                // A session is stopped in the hub, which also handles its worktree.
+                can_close: a.can_close && session_id.is_none(),
                 session_id,
                 herdr_session: None,
                 agent_status: status_str(a.status),

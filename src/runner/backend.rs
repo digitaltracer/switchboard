@@ -56,6 +56,8 @@ pub struct Facts {
     pub space_id: Option<String>,
     /// Its name can be changed: always in Herdr, on core when it goes by a tab of its own.
     pub can_rename: bool,
+    /// It can be closed from the phone: only on core.
+    pub can_close: bool,
 }
 
 impl Facts {
@@ -143,6 +145,7 @@ pub fn herdr_facts(
         space: spaces.get(&a.workspace_id).cloned(),
         space_id: Some(a.workspace_id.clone()).filter(|w| !w.is_empty()),
         can_rename: true,
+        can_close: false,
         tab: None,
         ready: a.interactive_ready && !a.launch_pending,
         target: a.pane_id,

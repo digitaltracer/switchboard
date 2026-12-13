@@ -128,7 +128,7 @@ fn herdr_err(e: HerdrError) -> ProtoError {
     backend_err(e.into())
 }
 
-fn backend_err(e: backend::Error) -> ProtoError {
+pub(super) fn backend_err(e: backend::Error) -> ProtoError {
     let code = if e.outcome_unknown() {
         ErrorCode::OutcomeUnknown
     } else if e.is_blocked() {
@@ -539,6 +539,7 @@ impl Sessions {
                 .await
             }
             Op::RenameAgent { agent, name } => self.rename_agent(&agent, &name).await,
+            Op::CloseAgent { agent } => self.close_agent(&agent).await,
             Op::RenameSpace {
                 herdr_session,
                 space_id,

@@ -18,8 +18,8 @@ use url::Url;
 use super::sessions::Sessions;
 use crate::proto::conn::{Backoff, PING_INTERVAL, QUEUE_CAPACITY};
 use crate::proto::{
-    CAP_ACTIVITY, CAP_DIFF, CAP_HC, CAP_MANAGE, CAP_START_BACKEND, CAP_SUMMARY, Event, Frame,
-    Hello, Op, Outcome, OwnedSession, PROTOCOL_VERSION, ProtoError, Resp, decode,
+    CAP_ACTIVITY, CAP_CLOSE, CAP_DIFF, CAP_HC, CAP_MANAGE, CAP_START_BACKEND, CAP_SUMMARY, Event,
+    Frame, Hello, Op, Outcome, OwnedSession, PROTOCOL_VERSION, ProtoError, Resp, decode,
 };
 use crate::redact::redact;
 
@@ -80,6 +80,7 @@ async fn connect_once<H: Handler>(
         sessions: handler.owned().await,
         capabilities: vec![
             CAP_ACTIVITY.into(),
+            CAP_CLOSE.into(),
             CAP_DIFF.into(),
             CAP_HC.into(),
             CAP_MANAGE.into(),
