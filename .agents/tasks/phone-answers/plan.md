@@ -454,3 +454,17 @@ sight (`↑ N more lines`) stays answerable; a group's doesn't, since its tabs a
 selection itself is out of sight it stays read-only: nothing can confirm the pick before Enter. The
 group review lost its "Ready to submit your answers?" line in 2.1.332; the last answer above its
 rows is accepted in its place. Live tests on a throwaway core answer a preview question and a group.
+
+## As built, 2026-12-12
+
+A clipped Claude screen can hide the question, the first choices or the selection. The runner now
+keeps masked question text, labels and descriptions with the pending call ID. On a dialog read it
+can restore missing text from a uniquely matching set of visible numbered rows. Without a verified
+layout those choices stay read-only. If neither source yields a dialog, a blocked Claude or Codex
+pane can show a bounded, masked terminal excerpt. These supplements never drive keys or change the
+occurrence. Known footers may wrap at spaces. The fresh read before Enter also checks blocked state,
+recognition and option semantics.
+
+Both apps show the optional DialogOption.detail under the label, use a smaller question heading,
+and discard polls that started before an answer or Back. Hook approvals take precedence over a
+second copy of the same request on screen.
