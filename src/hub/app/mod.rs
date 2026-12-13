@@ -67,6 +67,7 @@ pub fn routes(state: AppState) -> Router {
         .route("/sessions/{id}/mute", put(mute_session))
         .route("/sessions/{id}/rename", post(rename_session))
         .route("/agents/rename", post(rename_agent))
+        .route("/agents/close", post(close_agent))
         .route("/spaces/rename", post(rename_space))
         .route("/operations/{request_id}", get(get_operation))
         .route("/approvals/{id}/challenge", post(approval_challenge))
@@ -896,6 +897,7 @@ pub async fn list_agents(
             space_id: a.space_id,
             can_rename: a.can_rename,
             own_name: a.own_name,
+            can_close: a.can_close,
         })
         .collect();
     let ended = st
@@ -1059,6 +1061,31 @@ pub async fn rename_agent(
         )
         .await?;
     Ok(Json(RenameResponse { name }))
+}
+
+#[utoipa::path(post, path = "/app/v1/agents/close", tag = "agents",
+    security(("device_token" = [])), request_body = CloseAgentRequest,
+    responses((status = 200, description = "OK", body = CloseAgentResponse),
+              (status = 400, description = "A Switchboard session, or an agent outside the Herdr app", body = ApiError),
+              (status = 404, description = "No such agent", body = ApiError),
+              (status = 409, description = "The machine's runner is too old", body = ApiError),
+              (status = 503, description = "Machine offline", body = ApiError), (status = 504, description = "Outcome unknown", body = ApiError)))]
+/// Closes an agent Switchboard didn't start, in the Herdr app: its terminal ends and its pane
+/// closes. Its worktree and branch are left alone.
+pub async fn close_agent(
+    State(st): State<AppState>,
+    d: DeviceAuth,
+    Json(req): Json<CloseAgentRequest>,
+) -> ApiResult<CloseAgentResponse> {
+    st.svc
+        .close_agent(
+            &d.caller(),
+            &req.machine_id,
+            &req.agent,
+            req.request_id.as_deref(),
+        )
+        .await?;
+    Ok(Json(CloseAgentResponse { closed: true }))
 }
 
 #[utoipa::path(post, path = "/app/v1/spaces/rename", tag = "agents",

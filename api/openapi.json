@@ -1376,6 +1376,92 @@
         ]
       }
     },
+    "/app/v1/agents/close": {
+      "post": {
+        "tags": [
+          "agents"
+        ],
+        "summary": "Closes an agent Switchboard didn't start, in the Herdr app: its terminal ends and its pane\ncloses. Its worktree and branch are left alone.",
+        "operationId": "close_agent",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloseAgentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloseAgentResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A Switchboard session, or an agent outside the Herdr app",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The machine's runner is too old",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Machine offline",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Outcome unknown",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "device_token": []
+          }
+        ]
+      }
+    },
     "/app/v1/spaces/rename": {
       "post": {
         "tags": [
@@ -2877,6 +2963,10 @@
           "own_name": {
             "type": "string",
             "description": "For one in the Herdr app, its own name. `name` adds its address when another agent shares\nthe name; inside its space this one is shown. Absent from an older hub or runner.\nUntrusted text."
+          },
+          "can_close": {
+            "type": "boolean",
+            "description": "`POST /agents/close` can close it: an agent in the Herdr app. Older hubs and runners\nleave it out."
           }
         }
       },
@@ -3295,6 +3385,40 @@
           "truncated": {
             "type": "boolean",
             "description": "More files changed than are listed."
+          }
+        }
+      },
+      "CloseAgentRequest": {
+        "type": "object",
+        "required": [
+          "machine_id",
+          "agent"
+        ],
+        "properties": {
+          "machine_id": {
+            "type": "string"
+          },
+          "agent": {
+            "type": "string",
+            "description": "The agent's name as listed."
+          },
+          "request_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A lost response can be retried with this id."
+          }
+        }
+      },
+      "CloseAgentResponse": {
+        "type": "object",
+        "required": [
+          "closed"
+        ],
+        "properties": {
+          "closed": {
+            "type": "boolean"
           }
         }
       },

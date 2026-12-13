@@ -19,7 +19,7 @@ use crate::agents::claude::answers;
 use crate::cli::Agent;
 use crate::config::{HubConfig, ProjectConfig};
 use crate::proto::{
-    AgentActivity, AgentPromptOutcome, AgentSummary, CAP_ACTIVITY, CAP_DIFF, CAP_MANAGE,
+    AgentActivity, AgentPromptOutcome, AgentSummary, CAP_ACTIVITY, CAP_CLOSE, CAP_DIFF, CAP_MANAGE,
     CAP_START_BACKEND, DialogView, ErrorCode, Event, Frame, Hello, Op, OwnedSession, ProtoError,
     SkillInfo, StartBackend, StartOptions, TranscriptPage,
 };
@@ -69,6 +69,7 @@ const KIND_DELETE: &str = "session_delete";
 const KIND_ANSWER: &str = "session_answer";
 const KIND_RENAME_AGENT: &str = "agent_rename";
 const KIND_RENAME_SPACE: &str = "space_rename";
+const KIND_CLOSE_AGENT: &str = "agent_close";
 
 /// Unix milliseconds; manual in tests so deadlines are exact.
 #[derive(Clone)]
@@ -2076,6 +2077,54 @@ impl SessionService {
         Ok(listed)
     }
 
+    /// Closes an agent Switchboard didn't start, in the Herdr app: its terminal ends and its pane
+    /// closes. Worktrees and branches are left alone. A Switchboard session is stopped instead.
+    pub async fn close_agent(
+        &self,
+        caller: &Caller,
+        machine: &str,
+        agent: &str,
+        request_id: Option<&str>,
+    ) -> Result<(), HubError> {
+        self.known_machine(machine)?;
+        let fp = fingerprint(&json!({ "machine": machine, "agent": agent }));
+        if let Some(v) = self.replayed(request_id, KIND_CLOSE_AGENT, &fp).await? {
+            return closed(v);
+        }
+        if self.store.get_session_by_agent_name(agent).await?.is_some() {
+            return Err(HubError::BadRequest(format!(
+                "{agent} is a Switchboard session; stop the session"
+            )));
+        }
+        if self.runners.readiness(machine) == Readiness::Offline {
+            return Err(HubError::MachineOffline(machine.to_owned()));
+        }
+        if !self.runners.can(machine, CAP_CLOSE) {
+            return Err(HubError::RunnerTooOld(machine.to_owned()));
+        }
+        let op_id = match self.begin(request_id, KIND_CLOSE_AGENT, &fp, None).await? {
+            Ok(id) => id,
+            Err(v) => return closed(v),
+        };
+        self.audit(
+            &caller.actor,
+            None,
+            "agent_close",
+            json!({ "machine_id": machine, "agent": agent, "operation_id": op_id }),
+        )
+        .await?;
+        let op = Op::CloseAgent {
+            agent: agent.to_owned(),
+        };
+        let v = match self.runners.call(machine, op, CALL_TIMEOUT).await {
+            Ok(v) => v,
+            Err(e) => return Err(self.settle_err(&op_id, None, machine, e).await),
+        };
+        self.finish(&op_id, OpState::Done, None, &v).await?;
+        self.list_changed().await;
+        Ok(())
+    }
+
     /// Renames a Herdr app space or a Herdr workspace, by the id a listing gave.
     pub async fn rename_space(
         &self,
@@ -4073,6 +4122,16 @@ fn renamed_to(v: Value) -> Result<String, HubError> {
         .and_then(Value::as_str)
         .map(str::to_owned)
         .ok_or_else(|| HubError::BadRequest("the runner's rename answer has no name".into()))
+}
+
+/// The answer a close op gave.
+fn closed(v: Value) -> Result<(), HubError> {
+    match v.get("closed").and_then(Value::as_bool) {
+        Some(true) => Ok(()),
+        _ => Err(HubError::BadRequest(
+            "the runner's close answer says nothing was closed".into(),
+        )),
+    }
 }
 
 fn runner_error(machine: &str, e: ProtoError) -> HubError {

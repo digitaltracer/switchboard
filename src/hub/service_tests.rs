@@ -3033,6 +3033,91 @@ async fn an_agent_is_renamed_where_it_runs_and_its_watch_follows() {
 }
 
 #[tokio::test]
+async fn an_agent_is_closed_only_by_a_runner_that_can_and_never_a_session() {
+    let r = rig().await;
+    let e = r
+        .svc
+        .close_agent(&r.bot, "nowhere", "hc/t5", None)
+        .await
+        .unwrap_err();
+    assert!(matches!(e, HubError::UnknownMachine(_)), "{e:?}");
+    let e = r
+        .svc
+        .close_agent(&r.bot, "mac", "hc/t5", None)
+        .await
+        .unwrap_err();
+    assert!(matches!(e, HubError::MachineOffline(_)), "{e:?}");
+    let mut old = connect_with(&r.svc, "vps", vec![], managing()).await;
+    let e = r
+        .svc
+        .close_agent(&r.bot, "vps", "hc/t5", None)
+        .await
+        .unwrap_err();
+    assert_eq!(e.code(), "runner_too_old", "{e:?}");
+    old.no_req().await;
+
+    let mut mac = connect_with(
+        &r.svc,
+        "mac",
+        vec![],
+        vec![crate::proto::CAP_HC.into(), CAP_CLOSE.into()],
+    )
+    .await;
+    let (svc, bot) = (r.svc.clone(), r.bot.clone());
+    let close =
+        tokio::spawn(async move { svc.close_agent(&bot, "mac", "hc/t5", Some("rq-c1")).await });
+    let req = mac.req().await;
+    assert_eq!(
+        req.op,
+        Op::CloseAgent {
+            agent: "hc/t5".into()
+        }
+    );
+    mac.ok(req.id, json!({"closed": true})).await;
+    close.await.unwrap().unwrap();
+    let audit = r.svc.audit_log(None, 50).await.unwrap();
+    let entry = audit.iter().find(|e| e.kind == "agent_close").unwrap();
+    assert_eq!(entry.detail["agent"], "hc/t5");
+    assert_eq!(entry.detail["machine_id"], "mac");
+
+    // A retry with the same id gets the recorded answer and reaches no runner.
+    r.svc
+        .close_agent(&r.bot, "mac", "hc/t5", Some("rq-c1"))
+        .await
+        .unwrap();
+    mac.no_req().await;
+
+    // The runner's refusal comes back as it is, and is recorded for a retry.
+    let (svc, bot) = (r.svc.clone(), r.bot.clone());
+    let close =
+        tokio::spawn(async move { svc.close_agent(&bot, "mac", "hc/t6", Some("rq-c2")).await });
+    let req = mac.req().await;
+    mac.reply(
+        req.id,
+        Outcome::Err(ProtoError::new(ErrorCode::NotFound, "no agent hc/t6")),
+    )
+    .await;
+    assert_eq!(close.await.unwrap().unwrap_err().code(), "not_found");
+    let e = r
+        .svc
+        .close_agent(&r.bot, "mac", "hc/t6", Some("rq-c2"))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code(), "not_found");
+    mac.no_req().await;
+
+    // A session's agent is stopped through the session.
+    let sid = running(&r, &mut mac).await;
+    let e = r
+        .svc
+        .close_agent(&r.bot, "mac", &agent_name(&sid), None)
+        .await
+        .unwrap_err();
+    assert_eq!(e.code(), "bad_request", "{e:?}");
+    mac.no_req().await;
+}
+
+#[tokio::test]
 async fn a_space_is_renamed_by_its_id_on_its_machine() {
     let r = rig().await;
     let mut mac = connect_with(&r.svc, "mac", vec![], managing()).await;

@@ -1105,6 +1105,10 @@ pub struct AgentView {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub own_name: Option<String>,
+    /// `POST /agents/close` can close it: an agent in the Herdr app. Older hubs and runners
+    /// leave it out.
+    #[schema(required = false)]
+    pub can_close: bool,
 }
 
 /// Which Herdr hosts an agent, from the session it runs in.
@@ -1294,6 +1298,21 @@ pub struct RenameAgentRequest {
     /// A lost response can be retried with this id.
     #[serde(default)]
     pub request_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct CloseAgentRequest {
+    pub machine_id: String,
+    /// The agent's name as listed.
+    pub agent: String,
+    /// A lost response can be retried with this id.
+    #[serde(default)]
+    pub request_id: Option<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CloseAgentResponse {
+    pub closed: bool,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]

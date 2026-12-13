@@ -2415,7 +2415,8 @@ async fn the_lists_say_what_can_be_renamed_and_a_start_takes_a_space() {
             {"name": "sb-x", "pane_id": "t4", "kind": "claude", "agent_status": "idle",
              "session_id": sid, "herdr_session": "hc", "space": "kraft", "space_id": "sp1"},
             {"name": "hc/2", "pane_id": "t5", "kind": "claude", "agent_status": "idle",
-             "herdr_session": "hc", "space": "kraft", "space_id": "sp1", "can_rename": true},
+             "herdr_session": "hc", "space": "kraft", "space_id": "sp1", "can_rename": true,
+             "can_close": true},
             {"name": "hc/review", "pane_id": "t6", "kind": "claude", "agent_status": "idle",
              "herdr_session": "hc", "space": "core"},
         ]),
@@ -2425,6 +2426,10 @@ async fn the_lists_say_what_can_be_renamed_and_a_start_takes_a_space() {
     let a = &agents["agents"];
     assert_eq!(a[0]["space_id"], "sp1", "{agents}");
     assert_eq!(a[0]["can_rename"], true);
+    assert_eq!(
+        (&a[0]["can_close"], &a[1]["can_close"]),
+        (&json!(true), &json!(false))
+    );
     assert!(
         a[1].get("space_id").is_none(),
         "outside every space: {agents}"
@@ -2574,6 +2579,45 @@ async fn sessions_agents_and_spaces_are_renamed_through_the_api() {
 }
 
 #[tokio::test]
+async fn an_agent_in_the_herdr_app_is_closed_through_the_api() {
+    let mut r = rig_advertising(
+        "",
+        vec![crate::proto::CAP_HC.into(), crate::proto::CAP_CLOSE.into()],
+    )
+    .await;
+    let (_, token) = r.pair(&Phone::new()).await;
+    let body = json!({"machine_id": "mac", "agent": "hc/2", "request_id": "rq-x1"});
+    let unsigned = r
+        .call("POST", "/agents/close", None, Some(body.clone()))
+        .await;
+    assert_eq!(unsigned.status, StatusCode::UNAUTHORIZED);
+
+    let call = r.call_later("POST", "/agents/close", &token, body);
+    let req = r.req().await;
+    assert_eq!(
+        req.op,
+        Op::CloseAgent {
+            agent: "hc/2".into()
+        }
+    );
+    r.ok(req.id, json!({"closed": true})).await;
+    let reply = call.await.unwrap();
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    assert_eq!(reply.body, json!({"closed": true}));
+
+    let call = r.call_later(
+        "POST",
+        "/agents/close",
+        &token,
+        json!({"machine_id": "mac", "agent": "hc/gone"}),
+    );
+    let req = r.req().await;
+    r.err(req.id, ErrorCode::NotFound, "no agent hc/gone").await;
+    let reply = call.await.unwrap();
+    assert_eq!(reply.status, StatusCode::NOT_FOUND, "{}", reply.body);
+}
+
+#[tokio::test]
 async fn an_older_runner_is_never_sent_a_rename() {
     let mut r = rig().await;
     let (_, token) = r.pair(&Phone::new()).await;
@@ -2585,6 +2629,10 @@ async fn an_older_runner_is_never_sent_a_rename() {
         (
             "/spaces/rename",
             json!({"machine_id": "mac", "herdr_session": "main", "space_id": "w2", "name": "x"}),
+        ),
+        (
+            "/agents/close",
+            json!({"machine_id": "mac", "agent": "hc/2"}),
         ),
         (
             "/sessions",
