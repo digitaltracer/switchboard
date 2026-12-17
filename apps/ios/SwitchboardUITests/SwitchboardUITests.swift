@@ -257,6 +257,7 @@ final class SwitchboardUITests: XCTestCase {
 
         // One of its agents was named when it started: the phone says so and offers no rename.
         app.staticTexts["docs"].tap()
+        try longConversation(app)
         let desk = app.buttons["deskToggle"]
         for _ in 0..<4 where !(desk.exists && desk.isHittable) { app.swipeUp() }
         desk.tap()
@@ -354,6 +355,43 @@ final class SwitchboardUITests: XCTestCase {
         XCTAssertTrue(send.waitForEnabled(timeout: 20), app.debugDescription)
         app.buttons["Cancel"].firstMatch.tap()
         XCTAssertTrue(atHome(app, timeout: 5))
+    }
+
+    /// The open agent's conversation ends on a reply of about 7,000 characters. Its tab draws each
+    /// time it comes back, at the newest message; on iOS 26 a lazy feed was left blank.
+    private func longConversation(_ app: XCUIApplication) throws {
+        let reply = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'What the README now covers'")).firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 20), "the conversation loads while Summary shows")
+        let feed = app.scrollViews["conversation"]
+        let newest = feed.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Shall I open a pull request'")).firstMatch
+        let drawn = { newest.exists && feed.frame.contains(newest.frame) }
+        app.buttons["Conversation"].tap()
+        for i in 0..<4 {
+            sleep(1)
+            if !drawn() { snapshot(app, "conversation-blank-\(i)") }
+            XCTAssertTrue(drawn(), "the newest message is on screen, pass \(i)")
+            app.swipeRight()
+            XCTAssertTrue(app.buttons["Summary"].waitForSelected(timeout: 5))
+            app.swipeLeft()
+            XCTAssertTrue(app.buttons["Conversation"].waitForSelected(timeout: 5))
+        }
+        snapshot(app, "conversation-long")
+
+        // Scrolled up, the button goes back to the newest message.
+        feed.swipeDown()
+        let jump = app.buttons["Jump to the latest"]
+        XCTAssertTrue(jump.waitForExistence(timeout: 5), app.debugDescription)
+        jump.tap()
+        XCTAssertTrue(jump.waitForNonExistence(timeout: 5))
+        sleep(1)
+        XCTAssertTrue(drawn(), "back at the newest message")
+
+        // At the top, an earlier page.
+        let earlier = feed.buttons["Show earlier messages"]
+        for _ in 0..<12 where !(earlier.exists && earlier.isHittable) { feed.swipeDown(velocity: .fast) }
+        earlier.tap()
+        XCTAssertTrue(feed.staticTexts["add a search API"].waitForExistence(timeout: 10), app.debugDescription)
+        app.buttons["Summary"].tap()
     }
 
     /// A screenshot kept in the result bundle, for checking the design by eye.

@@ -144,7 +144,9 @@ struct ConversationFeed: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
+                // Not lazy: after one very tall reply, iOS 26's guess at the rows it hasn't laid out swings by
+                // thousands of points, leaving the page scrolled past its end and blank, or stuck in layout.
+                VStack(alignment: .leading, spacing: 12) {
                     if convo.conversation.hasEarlier {
                         Button {
                             Task { if let hub = model.hub { await convo.loadEarlier(hub) } }
@@ -186,8 +188,8 @@ struct ConversationFeed: View {
             }
             .defaultScrollAnchor(.bottom)
             .modifier(TracksEnd(atEnd: $atEnd))
-            // The first page replaces the loading placeholder, whose offset leaves the lazy stack showing
-            // nothing until scrolled; new messages follow only if you were at the end.
+            // The first page replaces the loading placeholder, so go to its end; new messages follow
+            // only if you were at the end.
             .onChange(of: convo.conversation.items.last?.id, initial: true) { old, _ in
                 if old == nil || atEnd { proxy.scrollTo(Self.end, anchor: .bottom) }
             }
