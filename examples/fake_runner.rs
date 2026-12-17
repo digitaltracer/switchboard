@@ -2,7 +2,8 @@
 //! starts, and answers reads with canned output, without Herdr or any agent. Each started
 //! session reports working, then asks to run `cargo test --workspace`. Of the agents it lists,
 //! the Claude one waits at a question and the Codex one at a permission dialog, until answered.
-//! Three more live in the Herdr app's spaces. A start may choose the Herdr app or a terminal.
+//! Three more live in the Herdr app's spaces; `hc/docs` has a long reply and an earlier page.
+//! A start may choose the Herdr app or a terminal.
 //!
 //! Usage: cargo run --example fake_runner -- <hub ws url> <machine id> <token>
 
@@ -93,6 +94,39 @@ fn diff(path: &str) -> Value {
             ] })
 }
 
+/// `hc/docs`'s conversation: fourteen items, ending on a reply of about 7,000 characters.
+fn long_transcript() -> Value {
+    let mut reply = String::from("## What the README now covers\n\n");
+    for i in 1..=16 {
+        reply.push_str(&format!(
+            "### Section {i}\n\nThe search API section {i} explains how a query is parsed, ranked and paged, \
+             with an example request and the response it returns. It notes which fields are optional, \
+             what the defaults are, and how errors come back, so a reader can call it without the source.\n\n\
+             - `GET /search?q=…&page={i}` returns at most 20 hits\n- Each hit carries its score and highlights\n\n"
+        ));
+    }
+    reply.push_str("| Route | Method | Pages |\n|---|---|---|\n| /search | GET | yes |\n| /suggest | GET | no |\n\n");
+    reply.push_str("```sh\ncurl 'http://localhost:8080/search?q=retry&page=2' | jq '.hits[] | {id, score}'\n```\n\n");
+    reply.push_str("That's the whole README. Shall I open a pull request?");
+    let tool = |id: &str, name: &str, text: &str| json!({ "id": id, "kind": "tool", "tool": name, "text": text, "done": true, "failed": false });
+    json!({ "start": 8192, "end": 40960, "items": [
+        { "id": "d0", "kind": "user", "text": "document the new search API in the README", "done": false, "failed": false },
+        tool("d1", "Read", "Read README.md"),
+        tool("d2", "Grep", "Searched for \"fn search\""),
+        tool("d3", "Read", "Read src/search/mod.rs"),
+        { "id": "d4", "kind": "assistant", "text": "The API has three routes. I'll document each with an example.", "done": false, "failed": false },
+        tool("d5", "Read", "Read src/search/rank.rs"),
+        tool("d6", "Edit", "Edited README.md"),
+        tool("d7", "Bash", "Ran cargo test -p search"),
+        { "id": "d8", "kind": "assistant", "text": "Tests pass. Adding the paging section next.", "done": false, "failed": false },
+        tool("d9", "Edit", "Edited README.md"),
+        tool("d10", "Bash", "Ran markdownlint README.md"),
+        { "id": "d11", "kind": "user", "text": "summarise what the README covers now", "done": false, "failed": false },
+        tool("d12", "Read", "Read README.md"),
+        { "id": "d13", "kind": "assistant", "text": reply, "at": now_iso(-60), "done": false, "failed": false },
+    ] })
+}
+
 fn option(id: &str, label: &str, is_deny: bool, offered: bool) -> Value {
     let sha = hex::encode(Sha256::digest(label.as_bytes()));
     json!({ "id": id, "label": label, "label_sha256": sha, "is_deny": is_deny, "offered": offered })
@@ -181,6 +215,16 @@ impl Handler for Fake {
                 }
                 Ok(out)
             }
+            // An idle agent: the hub holds the read and nothing new comes.
+            Op::Transcript {
+                agent,
+                after: Some(end),
+                wait_ms,
+                ..
+            } if agent == "hc/docs" => {
+                tokio::time::sleep(Duration::from_millis(wait_ms.unwrap_or(0).min(20_000))).await;
+                Ok(json!({ "items": [], "start": end, "end": end }))
+            }
             Op::Transcript {
                 after: Some(end), ..
             } => {
@@ -192,6 +236,19 @@ impl Handler for Fake {
                     .collect();
                 let last = shipped.last().map_or(end, |(e, _)| (*e).max(end));
                 Ok(json!({ "items": items, "start": end, "end": last }))
+            }
+            Op::Transcript {
+                agent,
+                before: Some(_),
+                ..
+            } if agent == "hc/docs" => Ok(json!({ "start": 0, "end": 8192, "items": [
+                { "id": "e0", "kind": "user", "text": "add a search API", "done": false, "failed": false },
+                { "id": "e1", "kind": "assistant", "text": "Added `GET /search` with paging.", "done": false, "failed": false },
+            ] })),
+            // Slow, as a page over the relay is to a phone.
+            Op::Transcript { agent, .. } if agent == "hc/docs" => {
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+                Ok(long_transcript())
             }
             Op::Transcript { .. } => Ok({
                 let mut page = json!({ "start": 0, "end": 4096, "items": [
