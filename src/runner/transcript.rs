@@ -26,6 +26,10 @@ pub const TAIL: u64 = 256 * 1024;
 pub const MAX_LINE: usize = 200;
 /// The most items one page returns; the oldest are dropped.
 const MAX_ITEMS: usize = 300;
+/// An older or latest page reads back until it shows this many items, if the log has them.
+const MIN_SHOWN: usize = 20;
+/// The most of the log one older or latest page reads back over.
+const MAX_SCAN: u64 = 16 * WINDOW;
 /// The most of a message's text kept; a longer one is cut there and ends in "…".
 pub const MAX_TEXT: usize = 16_000;
 const MAX_INPUT: usize = 2_000;
@@ -204,20 +208,26 @@ fn read_with_questions(
     let len = file.metadata()?.len();
     if let Some(a) = after
         && a <= len
-        && len - a <= WINDOW
         && line_start(&mut file, a)? == a
     {
-        let buf = read_range(&mut file, a, len)?;
+        // At most a window on, so a big growth comes in pieces that each start where the last ended.
+        let buf = read_range(&mut file, a, len.min(a + WINDOW))?;
         // A last line still being written is left for the next page.
-        let end = a + buf
-            .iter()
-            .rposition(|&b| b == b'\n')
-            .map_or(0, |i| i as u64 + 1);
-        return Ok(page(a, end, &buf[..(end - a) as usize]));
+        let (end, body) = match buf.iter().rposition(|&b| b == b'\n') {
+            Some(i) => (a + i as u64 + 1, &buf[..=i]),
+            // The line at `after` is longer than a window; it's skipped unread.
+            None => (
+                line_end(&mut file, a + buf.len() as u64, len)?.unwrap_or(a),
+                &[][..],
+            ),
+        };
+        return Ok(page(a, end, body));
     }
     let end = line_start(&mut file, before.unwrap_or(len).min(len))?;
-    let mut hi = end;
-    loop {
+    // Windows read back from `end`, newest first, until enough is shown.
+    let mut parts = Vec::new();
+    let (mut hi, mut shown) = (end, 0);
+    while hi > 0 && shown < MIN_SHOWN && end - hi < MAX_SCAN {
         let lo = hi.saturating_sub(WINDOW);
         // One byte early, to tell whether `lo` starts a line.
         let from = lo.saturating_sub(1);
@@ -231,16 +241,17 @@ fn read_with_questions(
         };
         match first {
             Some(s) if s < hi => {
-                let mut p = page(s, end, &buf[(s - from) as usize..]);
-                p.end = end;
-                return Ok(p);
+                let items = parse(lines(s, &buf[(s - from) as usize..]));
+                shown += items.iter().filter(|(_, i)| i.text.is_some()).count();
+                parts.push(items);
+                hi = s;
             }
-            _ if hi == 0 => return Ok(page(0, end, &[])),
             // The line ending at `hi` is longer than a window, as request copies can be; it's
             // skipped unread and the page reads on from its start.
             _ => hi = line_start(&mut file, lo)?,
         }
     }
+    Ok(trimmed(hi, end, join(parts.into_iter().rev().flatten())))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -448,16 +459,43 @@ fn clip_chars(s: &str, max: usize) -> String {
 
 /// The page made of whole lines `body`, which starts at `start`.
 fn page(start: u64, end: u64, body: &[u8]) -> TranscriptPage {
-    let mut lines = Vec::new();
+    trimmed(start, end, parse(lines(start, body)))
+}
+
+/// Each line of `body`, which starts at `start`, with its offset.
+fn lines(start: u64, body: &[u8]) -> Vec<(u64, &str)> {
+    let mut out = Vec::new();
     let mut offset = start;
     for line in body.split(|&b| b == b'\n') {
         if let Ok(text) = std::str::from_utf8(line) {
-            lines.push((offset, text));
+            out.push((offset, text));
         }
         offset += line.len() as u64 + 1;
     }
-    let mut items = parse(lines);
-    let mut start = start;
+    out
+}
+
+/// Items parsed apart, in log order, each result joined to its call when that came earlier.
+fn join(items: impl IntoIterator<Item = (u64, TranscriptItem)>) -> Vec<(u64, TranscriptItem)> {
+    let mut out: Vec<(u64, TranscriptItem)> = Vec::new();
+    let mut calls = HashMap::new();
+    for (offset, item) in items {
+        if item.kind == "tool" {
+            if item.text.is_some() {
+                calls.insert(item.id.clone(), out.len());
+            } else if let Some(&i) = calls.get(&item.id) {
+                let t = &mut out[i].1;
+                (t.output, t.done, t.failed) = (item.output, true, item.failed);
+                continue;
+            }
+        }
+        out.push((offset, item));
+    }
+    out
+}
+
+/// The page of `items` read from `start` to `end`, keeping only the latest.
+fn trimmed(mut start: u64, end: u64, mut items: Vec<(u64, TranscriptItem)>) -> TranscriptPage {
     if items.len() > MAX_ITEMS {
         items.drain(..items.len() - MAX_ITEMS);
         start = items[0].0;
@@ -475,6 +513,18 @@ fn read_range(file: &mut File, lo: u64, hi: u64) -> io::Result<Vec<u8>> {
     let mut buf = Vec::with_capacity((hi - lo) as usize);
     file.take(hi - lo).read_to_end(&mut buf)?;
     Ok(buf)
+}
+
+/// Just past the first line end at or after `pos`, if one comes before `len`.
+fn line_end(file: &mut File, mut pos: u64, len: u64) -> io::Result<Option<u64>> {
+    while pos < len {
+        let hi = len.min(pos + 64 * 1024);
+        if let Some(i) = read_range(file, pos, hi)?.iter().position(|&b| b == b'\n') {
+            return Ok(Some(pos + i as u64 + 1));
+        }
+        pos = hi;
+    }
+    Ok(None)
 }
 
 /// The start of the line `pos` falls in; `pos` itself when a line starts there.

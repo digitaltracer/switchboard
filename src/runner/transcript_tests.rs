@@ -206,7 +206,7 @@ fn pages_continue_after_and_go_back_before_on_line_boundaries() {
 #[test]
 fn a_big_log_is_read_from_its_end_starting_on_a_whole_line() {
     let filler = line(json!({"type": "api-request-blob", "pad": "x".repeat(4096)}));
-    let text = format!("{}{}", filler.repeat(400), conversation());
+    let text = format!("{}{}", filler.repeat(400), conversation().repeat(3));
     let (_d, path) = log(&text);
     let page = read_page(&path, None, None).unwrap();
     assert!(page.start > 0 && page.start < text.len() as u64);
@@ -215,7 +215,7 @@ fn a_big_log_is_read_from_its_end_starting_on_a_whole_line() {
         b'\n',
         "starts on a line"
     );
-    assert_eq!(page.items.len(), 8);
+    assert_eq!(page.items.len(), 24);
     let back = read_page(&path, None, Some(page.start)).unwrap();
     assert!(back.items.is_empty() && back.end == page.start);
 }
@@ -230,14 +230,19 @@ fn a_line_longer_than_a_page_is_skipped_unread() {
     let latest = read_page(&path, None, None).unwrap();
     assert_eq!(
         shown(&latest),
-        [("user".into(), Some("after the big line".into()))]
+        [
+            ("user".into(), Some("before the big line".into())),
+            ("user".into(), Some("after the big line".into()))
+        ]
     );
-    let back = read_page(&path, None, Some(latest.start)).unwrap();
+    assert_eq!(latest.start, 0);
+    let at = (before.len() + huge.len()) as u64;
+    let back = read_page(&path, None, Some(at)).unwrap();
     assert_eq!(
         shown(&back),
         [("user".into(), Some("before the big line".into()))]
     );
-    assert_eq!((back.start, back.end), (0, latest.start));
+    assert_eq!((back.start, back.end), (0, at));
 
     // A huge line still being written ends nothing yet.
     let (_d, path) = log(&format!("{before}{}", &huge[..huge.len() - 1]));
@@ -247,6 +252,130 @@ fn a_line_longer_than_a_page_is_skipped_unread() {
         [("user".into(), Some("before the big line".into()))]
     );
     assert_eq!(page.end, before.len() as u64);
+}
+
+/// A tool result as big as a screenshot, alone on its line, for a call logged elsewhere.
+fn screenshot(call: &str) -> String {
+    let pad = "x".repeat(WINDOW as usize * 9 / 10);
+    user(
+        &format!("r-{call}"),
+        json!([{"type": "tool_result", "tool_use_id": call, "content": pad}]),
+    )
+}
+
+fn said_n(prefix: &str, n: usize) -> String {
+    (0..n)
+        .map(|i| user(&format!("{prefix}{i}"), json!(format!("{prefix}{i}"))))
+        .collect()
+}
+
+fn texts(p: &TranscriptPage) -> Vec<String> {
+    p.items.iter().filter_map(|i| i.text.clone()).collect()
+}
+
+#[test]
+fn an_older_page_reads_past_windows_with_nothing_to_show() {
+    let shots: String = (0..8).map(|i| screenshot(&format!("t{i}"))).collect();
+    let text = format!("{}{shots}{}", said_n("old", 30), said_n("new", 25));
+    let (_d, path) = log(&text);
+    let latest = read_page(&path, None, None).unwrap();
+    assert_eq!(
+        texts(&latest),
+        (0..25).map(|i| format!("new{i}")).collect::<Vec<_>>()
+    );
+
+    let back = read_page(&path, None, Some(latest.start)).unwrap();
+    assert_eq!(back.end, latest.start);
+    assert_eq!(back.start, 0, "reads on to the log's start");
+    assert_eq!(
+        texts(&back),
+        (0..30).map(|i| format!("old{i}")).collect::<Vec<_>>()
+    );
+    assert!(
+        back.items.iter().any(|i| i.text.is_none()),
+        "results come too"
+    );
+}
+
+#[test]
+fn a_page_joins_a_result_to_its_call_in_an_earlier_window() {
+    let blob =
+        line(json!({"type": "api-request-blob", "pad": "x".repeat(WINDOW as usize * 6 / 10)}));
+    let text = [
+        user("u1", json!("first")),
+        assistant(
+            "a1",
+            json!([{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls"}}]),
+        ),
+        blob.clone(),
+        blob,
+        user(
+            "r1",
+            json!([{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]),
+        ),
+        assistant("a2", json!([{"type": "text", "text": "last"}])),
+    ]
+    .concat();
+    let (_d, path) = log(&text);
+    let page = read_page(&path, None, None).unwrap();
+    assert_eq!(page.start, 0);
+    assert_eq!(page.items.len(), 3);
+    let call = &page.items[1];
+    assert_eq!(
+        (call.id.as_str(), call.output.as_deref(), call.done),
+        ("t1", Some("ok"), true)
+    );
+}
+
+#[test]
+fn a_page_reads_back_no_further_than_its_cap() {
+    let shots: String = (0..20).map(|i| screenshot(&format!("t{i}"))).collect();
+    let text = format!("{}{shots}", said_n("old", 3));
+    let (_d, path) = log(&text);
+    let mut page = read_page(&path, None, None).unwrap();
+    assert!(page.start > 0 && page.end - page.start <= MAX_SCAN + WINDOW);
+    let mut seen = Vec::new();
+    while page.start > 0 {
+        let back = read_page(&path, None, Some(page.start)).unwrap();
+        assert!(back.end == page.start && back.start < page.start);
+        seen.extend(texts(&back));
+        page = back;
+    }
+    assert_eq!(seen, ["old0", "old1", "old2"]);
+}
+
+#[test]
+fn a_big_growth_comes_in_pieces_from_where_the_last_page_ended() {
+    let first = said_n("a", 2);
+    let (_d, path) = log(&first);
+    let page = read_page(&path, None, None).unwrap();
+    let huge = line(json!({"type": "api-request-blob", "pad": "x".repeat(WINDOW as usize * 2)}));
+    let growth = format!(
+        "{}{}{}{huge}{}",
+        said_n("b", 3),
+        screenshot("t1"),
+        screenshot("t2"),
+        said_n("c", 3)
+    );
+    let partial = &huge[..huge.len() - 1];
+    std::fs::write(&path, format!("{first}{growth}{partial}")).unwrap();
+    let full = (first.len() + growth.len()) as u64;
+
+    let (mut after, mut seen, mut pages) = (page.end, Vec::new(), 0);
+    loop {
+        let next = read_page(&path, Some(after), None).unwrap();
+        assert_eq!(next.start, after, "the app appends, never replaces");
+        assert!(next.end - next.start <= WINDOW * 3);
+        if next.end == after {
+            break;
+        }
+        seen.extend(texts(&next));
+        after = next.end;
+        pages += 1;
+    }
+    assert_eq!(after, full, "stops before the line still being written");
+    assert!(pages > 2);
+    assert_eq!(seen, ["b0", "b1", "b2", "c0", "c1", "c2"]);
 }
 
 #[test]
