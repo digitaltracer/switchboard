@@ -156,6 +156,9 @@ class ConversationModel(val source: ConversationSource, private val drawsTermina
         private set
     var loadingEarlier by mutableStateOf(false)
         private set
+    /** Why the last "Show earlier messages" failed; kept until the next try. */
+    var earlierError by mutableStateOf<String?>(null)
+        private set
     /** The terminal is read only while it's on screen or standing in. */
     var wantsTerminal = false
         private set
@@ -197,7 +200,9 @@ class ConversationModel(val source: ConversationSource, private val drawsTermina
         try {
             conversation = if (conversation.isLoaded) {
                 val after = conversation.end
-                conversation.append(Follow.page(hub, source, after, null, wait), askedAfter = after)
+                // Fetched first, so what changed during the wait (an earlier page) isn't overwritten.
+                val page = Follow.page(hub, source, after, null, wait)
+                conversation.append(page, askedAfter = after)
             } else {
                 Conversation.of(Follow.page(hub, source, null, null))
             }
@@ -226,12 +231,14 @@ class ConversationModel(val source: ConversationSource, private val drawsTermina
         val start = conversation.start ?: return
         if (start <= 0 || loadingEarlier) return
         loadingEarlier = true
+        earlierError = null
         try {
-            conversation = conversation.prepend(Follow.page(hub, source, null, start))
+            val page = Follow.page(hub, source, null, start)
+            conversation = conversation.prepend(page, askedBefore = start)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            error = e.message
+            earlierError = e.message ?: "unknown error"
         } finally {
             loadingEarlier = false
         }
@@ -350,12 +357,13 @@ fun ConversationFeed(model: AppModel, convo: ConversationModel, speaker: String,
         ) {
             if (convo.conversation.hasEarlier) {
                 item {
-                    Box(Modifier.fillMaxWidth(), Alignment.Center) {
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                         if (convo.loadingEarlier) {
                             CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                         } else {
                             Text("Show earlier messages", Modifier.clickable(onClick = loadEarlier).padding(12.dp), style = Type.sub.copy(fontWeight = FontWeight.Medium), color = palette.ac)
                         }
+                        convo.earlierError?.let { Note("Couldn't load earlier messages: $it", color = palette.warn) }
                     }
                 }
             }

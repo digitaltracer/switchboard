@@ -36,8 +36,12 @@ data class Conversation(
     fun append(page: Transcript, askedAfter: Long): Conversation =
         if (page.start != askedAfter) of(page) else copy(end = page.end, queued = page.queued.orEmpty()).merge(page.items, atFront = false)
 
-    /** A page asked for before [start]. */
-    fun prepend(page: Transcript): Conversation = copy(start = page.start).merge(page.items, atFront = true)
+    /**
+     * A page asked for before [start]. Dropped when the conversation was replaced meanwhile, as
+     * it would leave a gap.
+     */
+    fun prepend(page: Transcript, askedBefore: Long): Conversation =
+        if (start != askedBefore) this else copy(start = page.start).merge(page.items, atFront = true)
 
     private fun merge(page: List<TranscriptItem>, atFront: Boolean): Conversation {
         val items = items.toMutableList()

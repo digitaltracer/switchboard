@@ -37,7 +37,7 @@ class ConversationTest {
         """), askedAfter = 1000)
         c = c.prepend(page("""
             {"start":0,"end":500,"items":[{"id":"t0","kind":"tool","text":"Ran make","tool":"Bash","done":false,"failed":false}]}
-        """))
+        """), askedBefore = 500)
         assertEquals(listOf("t0", "u1", "t1", "a1"), c.items.map { it.id })
         assertFalse(c.hasEarlier)
         assertEquals("done earlier", c.items[0].output)
@@ -52,6 +52,22 @@ class ConversationTest {
     }
 
     @Test
+    fun anEarlierPageForAConversationSinceReplacedIsDropped() {
+        var c = Conversation.of(page("""
+            {"start":500,"end":900,"items":[{"id":"u1","kind":"user","text":"fix it","done":false,"failed":false}]}
+        """))
+        // Asked for before 500; meanwhile a big skip replaced everything.
+        c = c.append(page("""
+            {"start":5000,"end":5100,"items":[{"id":"a9","kind":"assistant","text":"Later.","done":false,"failed":false}]}
+        """), askedAfter = 900)
+        c = c.prepend(page("""
+            {"start":0,"end":500,"items":[{"id":"u0","kind":"user","text":"earlier","done":false,"failed":false}]}
+        """), askedBefore = 500)
+        assertEquals(listOf("a9"), c.items.map { it.id })
+        assertEquals(5000L, c.start)
+    }
+
+    @Test
     fun whatWaitsInTheQueueIsWhatTheLatestPageSays() {
         var c = Conversation.of(page("""
             {"start":0,"end":100,"items":[{"id":"u1","kind":"user","text":"fix it","done":false,"failed":false}],
@@ -60,7 +76,7 @@ class ConversationTest {
         assertEquals(listOf("also run clippy"), c.queued.map { it.text })
 
         // An earlier page says nothing about the queue now.
-        c = c.prepend(page("""{"start":0,"end":0,"items":[]}"""))
+        c = c.prepend(page("""{"start":0,"end":0,"items":[]}"""), askedBefore = 0)
         assertEquals(1, c.queued.size)
 
         // Taken in: it's in the conversation and waits no more.
