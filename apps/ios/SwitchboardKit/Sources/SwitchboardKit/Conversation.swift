@@ -38,8 +38,10 @@ public struct Conversation: Equatable, Sendable {
         merge(page.items, atFront: false)
     }
 
-    /// A page asked for before `start`.
-    public mutating func prepend(_ page: Schemas.Transcript) {
+    /// A page asked for before `start`. Dropped when the conversation was replaced meanwhile, as
+    /// it would leave a gap.
+    public mutating func prepend(_ page: Schemas.Transcript, askedBefore before: Int64) {
+        guard start == before else { return }
         start = page.start
         merge(page.items, atFront: true)
     }

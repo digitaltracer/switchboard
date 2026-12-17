@@ -142,7 +142,7 @@ private func page(_ json: String) throws -> Schemas.Transcript { try decode(json
     """#), askedAfter: 1000)
     c.prepend(try page(#"""
     {"start":0,"end":500,"items":[{"id":"t0","kind":"tool","text":"Ran make","tool":"Bash","done":false,"failed":false}]}
-    """#))
+    """#), askedBefore: 500)
     #expect(c.items.map(\.id) == ["t0", "u1", "t1", "a1"] && !c.hasEarlier)
     #expect(c.items[0].output == "done earlier" && c.items[0].failed)
 
@@ -150,6 +150,21 @@ private func page(_ json: String) throws -> Schemas.Transcript { try decode(json
     c.append(try page(#"""
     {"start":5000,"end":5100,"items":[{"id":"a9","kind":"assistant","text":"Later.","done":false,"failed":false}]}
     """#), askedAfter: 1100)
+    #expect(c.items.map(\.id) == ["a9"] && c.start == 5000)
+}
+
+@Test func anEarlierPageForAConversationSinceReplacedIsDropped() throws {
+    var c = Conversation()
+    c.replace(with: try page(#"""
+    {"start":500,"end":900,"items":[{"id":"u1","kind":"user","text":"fix it","done":false,"failed":false}]}
+    """#))
+    // Asked for before 500; meanwhile a big skip replaced everything.
+    c.append(try page(#"""
+    {"start":5000,"end":5100,"items":[{"id":"a9","kind":"assistant","text":"Later.","done":false,"failed":false}]}
+    """#), askedAfter: 900)
+    c.prepend(try page(#"""
+    {"start":0,"end":500,"items":[{"id":"u0","kind":"user","text":"earlier","done":false,"failed":false}]}
+    """#), askedBefore: 500)
     #expect(c.items.map(\.id) == ["a9"] && c.start == 5000)
 }
 
@@ -162,7 +177,7 @@ private func page(_ json: String) throws -> Schemas.Transcript { try decode(json
     #expect(c.queued.map(\.text) == ["also run clippy"])
 
     // An earlier page says nothing about the queue now.
-    c.prepend(try page(#"{"start":0,"end":0,"items":[]}"#))
+    c.prepend(try page(#"{"start":0,"end":0,"items":[]}"#), askedBefore: 0)
     #expect(c.queued.count == 1)
 
     // Taken in: it's in the conversation and waits no more.

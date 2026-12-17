@@ -21,6 +21,8 @@ final class ConversationModel {
     private(set) var terminalError: String?
     private(set) var error: String?
     private(set) var loadingEarlier = false
+    /// Why the last "Show earlier messages" failed; kept until the next try.
+    private(set) var earlierError: String?
     /// The terminal is read only while it's on screen or standing in.
     private(set) var wantsTerminal = false
     /// Wakes the screen loop when the screen is shown.
@@ -95,11 +97,13 @@ final class ConversationModel {
     func loadEarlier(_ hub: Hub) async {
         guard let start = conversation.start, start > 0, !loadingEarlier else { return }
         loadingEarlier = true
+        earlierError = nil
         defer { loadingEarlier = false }
         do {
-            conversation.prepend(try await Follow.page(hub, source, after: nil, before: start))
+            let page = try await Follow.page(hub, source, after: nil, before: start)
+            conversation.prepend(page, askedBefore: start)
         } catch {
-            self.error = error.localizedDescription
+            if !Task.isCancelled { earlierError = error.localizedDescription }
         }
     }
 
@@ -148,6 +152,11 @@ struct ConversationFeed: View {
                             if convo.loadingEarlier { ProgressView() } else { Text("Show earlier messages").font(Face.geist(13.5, .medium)).foregroundStyle(Ink.ac) }
                         }
                         .frame(maxWidth: .infinity, minHeight: 44)
+                        if let error = convo.earlierError {
+                            Note(text: "Couldn't load earlier messages: \(error)", color: Ink.warn)
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: .infinity)
+                        }
                     }
                     if convo.ended {
                         StateRow(text: "This session has ended, so there's nothing more to show.")
