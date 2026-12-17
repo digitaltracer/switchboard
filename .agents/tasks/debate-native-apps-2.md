@@ -361,6 +361,7 @@ The user found the terminal tail unreadable on a phone. Claude draws for a termi
   - `after` continues from `end`; a page that doesn't start there skipped some, and the app replaces its list.
   - `before` goes back from `start`. A line longer than the window, such as a request copy, is skipped unread.
   - This conversation's own 33 MB log pages back to its start in 34 pages.
+  - **As built 2026-12-17:** a 1 MB window often held only a screenshot result or a request copy, so "Show earlier messages" showed nothing new. A latest or older page now reads back window by window until it has 20 items with text, reaches the log's start, or has covered 16 MB. A result is joined to its call across those windows. An `after` page reads at most one window on and always starts at `after`, skipping a line longer than a window, so a big growth no longer replaces what was loaded. The apps show a failed earlier load under the button until the next try. They drop an older page if the conversation was replaced while it loaded.
 - **Items.** Prompts, replies, and tool calls as one-line summaries, with input and result shortened. Thinking, side-chain, meta and command-output lines are left out. A result arriving on a later page than its call comes as a bare item with the call's id, and the apps join them.
 - **API.** `GET /app/v1/sessions/{id}/transcript` and `GET /app/v1/agents/transcript`, additive. Masked like every runner reply, and untrusted.
 - **Apps, iOS and Android alike.**
