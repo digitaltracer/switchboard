@@ -90,13 +90,8 @@ struct StartSheet: View {
                     SectionHead("What runs").padding(.top, -6)
                     fields
                     if canPlace { worksIn }
-                    HStack {
-                        Text("Notify me when it needs me").font(Face.geist(16, relativeTo: .body)).foregroundStyle(Ink.ink)
-                        Spacer()
-                        Toggle("", isOn: $notify).labelsHidden().tint(Ink.ink)
-                    }
-                    .frame(minHeight: 50)
-                    .overlay(alignment: .top) { Hairline() }
+                    SwitchRow("Notify me when it needs me", isOn: $notify)
+                        .overlay(alignment: .top) { Hairline() }
                     Hairline()
                     if let state { StartStatus(state: state, open: done).padding(.top, 14) }
                 }
@@ -273,15 +268,10 @@ struct StartSheet: View {
                     .padding(.bottom, 11)
                     .accessibilityIdentifier("folderBlocked")
             }
-            HStack {
-                Text("New worktree").font(Face.geist(16, relativeTo: .body)).foregroundStyle(Ink.ink)
-                Spacer()
-                Toggle("New worktree", isOn: $worktree).labelsHidden().tint(Ink.ink)
-                    .disabled(home?.worktreePrefix == nil)
-                    .accessibilityIdentifier("worktreeToggle")
-            }
-            .frame(minHeight: 50)
-            .overlay(alignment: .top) { Hairline() }
+            SwitchRow("New worktree", isOn: $worktree)
+                .disabled(home?.worktreePrefix == nil)
+                .accessibilityIdentifier("worktreeToggle")
+                .overlay(alignment: .top) { Hairline() }
             if let why = home?.worktreeProblem {
                 Note(text: why, color: Ink.warn).padding(.bottom, 11)
             } else if worktree, let home, let prefix = home.worktreePrefix {

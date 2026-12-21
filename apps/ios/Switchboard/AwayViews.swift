@@ -128,10 +128,7 @@ struct AwaySettingsSection: View {
     var body: some View {
         SectionHead("While you were away")
         VStack(alignment: .leading, spacing: 10) {
-            Toggle(isOn: Binding(get: { settings?.summary ?? false }, set: { on in save(summary: on) })) {
-                Text("Summarise with Claude").font(Face.geist(16)).foregroundStyle(Ink.ink)
-            }
-            .tint(Ink.ink)
+            SwitchRow("Summarise with Claude", isOn: Binding(get: { settings?.summary ?? false }, set: { on in save(summary: on) }))
             .disabled(settings == nil)
             .accessibilityIdentifier("awaySummaryToggle")
             Note(text: "Off: you see the facts your hub recorded. On: when this phone comes back, your machine runs claude -p on your own Claude account, with every tool, hook, plugin and MCP server off, to summarise them. Masked first, like everything that leaves the machine.")

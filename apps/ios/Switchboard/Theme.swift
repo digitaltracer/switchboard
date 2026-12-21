@@ -18,6 +18,8 @@ enum Ink {
     static let ok = adaptive(0x1F7A4D, 0x6FD3A0)
     static let bad = adaptive(0xC0362C, 0xFF8F85)
     static let inv = adaptive(0xFFFFFF, 0x0C0D0F)
+    /// A switch that is on. iOS keeps the knob white, so `ink` would hide it in dark mode.
+    static let on = adaptive(0x101214, 0x4F63E6)
     /// Behind code and the terminal, in both appearances.
     static let code = adaptive(0x101214, 0x000000)
     static let codeText = Color(hex: 0xF2F3F4)
@@ -366,6 +368,23 @@ extension FieldRow where Value == Text {
         self.label = label
         self.first = first
         self.value = Text(value).font(mono ? Face.mono(12.5) : Face.geist(16, relativeTo: .body))
+    }
+}
+
+/// A setting's name and its switch.
+struct SwitchRow: View {
+    let label: String
+    @Binding var isOn: Bool
+
+    init(_ label: String, isOn: Binding<Bool>) {
+        self.label = label
+        _isOn = isOn
+    }
+
+    var body: some View {
+        Toggle(isOn: $isOn) { Text(label).font(Face.geist(16, relativeTo: .body)).foregroundStyle(Ink.ink) }
+            .tint(Ink.on)
+            .frame(minHeight: 50)
     }
 }
 
