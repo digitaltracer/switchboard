@@ -447,3 +447,4 @@ Chosen from the design canvas's options A to E, on iOS and Android alike.
 
 - Claude wraps some multiline prompts in `pasted_content`, with the id repeated in the closing tag. The runner strips the wrapper for ordinary, queued and mid-turn prompts. The latest page looks back for the most recent prompt within the existing 16 MiB and 300-item limits. During live updates, bursts spanning several rows continue at a line boundary when they reach the item limit.
 - iOS uses the space and agent label for send receipts and a paper plane for delivery. An approval or stuck hook takes precedence over the last reported working or finished state. The Screen tab keeps the zoom and reading position across updates.
+- The iOS app refreshes the latest conversation page on send and wake. See `live-follow/plan.md`.

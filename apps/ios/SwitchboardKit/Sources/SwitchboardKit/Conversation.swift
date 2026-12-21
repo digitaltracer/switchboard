@@ -30,8 +30,21 @@ public struct Conversation: Equatable, Sendable {
         merge(page.items, atFront: false)
     }
 
+    /// Re-read the latest page without losing older messages. Only splice at a known item.
+    public mutating func refresh(with page: Schemas.Transcript) {
+        guard let start, start < page.start, page.start < end, end <= page.end,
+              let first = page.items.first(where: { $0.text != nil }),
+              let overlap = items.firstIndex(where: { $0.id == first.id })
+        else { return replace(with: page) }
+        items.removeSubrange(overlap...)
+        end = page.end
+        queued = page.queued ?? []
+        merge(page.items, atFront: false)
+    }
+
     /// A page asked for after `end`. One that doesn't start there skipped some, so it replaces.
     public mutating func append(_ page: Schemas.Transcript, askedAfter after: Int64) {
+        guard end == after else { return }
         guard page.start == after else { return replace(with: page) }
         end = page.end
         queued = page.queued ?? []

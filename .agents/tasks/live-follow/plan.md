@@ -492,3 +492,7 @@ Add a Check: on macOS, appending to a log held open by another handle ends the w
 - The manual phone check of about 1 s replies and a once-a-second Screen tab was not done.
 - The timed CPU comparison for criterion 10 was not done; the tests count lookups and folder registrations instead.
 - `/clear` and `/resume` replacing the Claude record was not confirmed live.
+
+## As built (2026-12-21)
+
+On iOS, a successful send restarts the conversation read for that destination. Opening Conversation, returning to the foreground and pulling to refresh also fetch the latest page without waiting. Older pages stay when the new page overlaps a known message. A late poll cannot rewind the cursor or restore a stale queue. Screen reads run separately.

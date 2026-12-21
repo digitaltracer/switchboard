@@ -15,6 +15,11 @@ struct AgentPageRef: Hashable {
 
 enum AgentTab: Hashable { case summary, conversation, screen }
 
+private struct TranscriptWatch: Equatable {
+    let wake: Int?
+    let sent: Date?
+}
+
 /// One agent: Summary, Conversation and Screen as tabs. A session Switchboard started adds its
 /// approvals, changed files, details and a row of actions; one it didn't start has a message bar.
 struct AgentPage: View {
@@ -54,6 +59,13 @@ struct AgentPage: View {
     }
 
     private var sessionId: String? { if case .session(let id) = source { id } else { nil } }
+    private var lastSend: Date? {
+        let key = switch source {
+        case .session(let id): id
+        case .agent(let machine, let name): AppModel.saidKey(for: .agent(machine: machine, name: name))
+        }
+        return model.said[key]?.at
+    }
     private var agentRef: (machine: String, name: String)? {
         if case .agent(let m, let n) = source { (m, n) } else { nil }
     }
@@ -131,7 +143,11 @@ struct AgentPage: View {
         }
         .inboxPage()
         .onChange(of: tab, initial: true) { _, t in convo.showTerminal(t == .screen) }
-        .task(id: model.followKey) { await convo.follow(model) }
+        .task(id: TranscriptWatch(wake: model.followKey, sent: lastSend)) { await convo.followConversation(model) }
+        .task(id: model.followKey) { await convo.followScreen(model) }
+        .task(id: tab) {
+            if tab == .conversation, model.active, convo.conversation.isLoaded { await convo.refresh(model.hub) }
+        }
         .task(id: model.followKey) { await follow() }
         .task(id: model.followKey) { if let watch { await watch.follow(model) } }
         .task(id: "\(model.followKey ?? -1)/\(pane?.agent ?? "")") {

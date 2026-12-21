@@ -39,6 +39,7 @@ struct Fake {
     space_names: Mutex<HashMap<String, String>>,
     /// Each ship skill sent: the conversation's end after it, and the user and reply items.
     shipped: Mutex<Vec<(u64, Vec<Value>)>>,
+    docs_prompt: Mutex<Option<String>>,
 }
 
 /// Unix time `ahead` seconds from now as the transcript writes it, `2026-11-21T09:30:00Z`.
@@ -222,15 +223,36 @@ impl Handler for Fake {
                 }
                 Ok(out)
             }
-            // An idle agent: the hub holds the read and nothing new comes.
+            Op::PromptAgent { agent, text } if agent == "hc/docs" => {
+                *self.docs_prompt.lock().unwrap() = Some(text);
+                Ok(json!({"outcome":"sent"}))
+            }
+            // A poll already in flight when the phone sends misses its wake-up.
             Op::Transcript {
                 agent,
-                after: Some(end),
+                after,
+                before: None,
                 wait_ms,
                 ..
             } if agent == "hc/docs" => {
-                tokio::time::sleep(Duration::from_millis(wait_ms.unwrap_or(0).min(20_000))).await;
-                Ok(json!({ "items": [], "start": end, "end": end }))
+                let prompt = self.docs_prompt.lock().unwrap().clone();
+                let mut page = if let Some(end) = after {
+                    json!({ "items": [], "start": end, "end": end })
+                } else {
+                    tokio::time::sleep(Duration::from_millis(1500)).await;
+                    long_transcript()
+                };
+                if let Some(text) = prompt.filter(|_| after.unwrap_or(0) < 41000) {
+                    page["items"].as_array_mut().unwrap().extend([
+                        json!({"id":"d14","kind":"user","text":text,"done":false,"failed":false}),
+                        json!({"id":"d15","kind":"assistant","text":"I added the example.","done":false,"failed":false}),
+                    ]);
+                    page["end"] = json!(41000);
+                } else if after.is_some() {
+                    tokio::time::sleep(Duration::from_millis(wait_ms.unwrap_or(0).min(20_000)))
+                        .await;
+                }
+                Ok(page)
             }
             Op::Transcript {
                 after: Some(end), ..
@@ -252,11 +274,6 @@ impl Handler for Fake {
                 { "id": "e0", "kind": "user", "text": "add a search API", "done": false, "failed": false },
                 { "id": "e1", "kind": "assistant", "text": "Added `GET /search` with paging.", "done": false, "failed": false },
             ] })),
-            // Slow, as a page over the relay is to a phone.
-            Op::Transcript { agent, .. } if agent == "hc/docs" => {
-                tokio::time::sleep(Duration::from_millis(1500)).await;
-                Ok(long_transcript())
-            }
             Op::Transcript { .. } => Ok({
                 let mut page = json!({ "start": 0, "end": 4096, "items": [
                 { "id": "u0", "kind": "user", "text": "review the retry module", "done": false, "failed": false },
@@ -511,6 +528,7 @@ async fn main() -> anyhow::Result<()> {
         agent_names: Mutex::default(),
         space_names: Mutex::default(),
         shipped: Mutex::new(Vec::new()),
+        docs_prompt: Mutex::default(),
     };
     link::run(cfg, Arc::new(fake), rx).await;
     Ok(())

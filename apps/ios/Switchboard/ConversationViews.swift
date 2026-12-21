@@ -27,31 +27,27 @@ final class ConversationModel {
     private(set) var wantsTerminal = false
     /// Wakes the screen loop when the screen is shown.
     private let screenBell = Bell()
-    private var backoff = UnavailableBackoff()
+    private var refreshID = 0
 
     init(_ source: ConversationSource, drawsTerminal: Bool = true) {
         self.source = source
         self.drawsTerminal = drawsTerminal
     }
 
-    /// Follows until cancelled or the app leaves the foreground: the conversation as the hub
-    /// sends more of it, and the screen each second while it's shown or standing in.
-    func follow(_ model: AppModel) async {
-        async let talk: Void = followConversation(model)
-        async let look: Void = followScreen(model)
-        _ = await (talk, look)
-    }
-
-    private func followConversation(_ model: AppModel) async {
+    /// Start with the latest page on open, wake and send, then follow its cursor.
+    func followConversation(_ model: AppModel) async {
+        var backoff = UnavailableBackoff()
+        var wait = false
         await Follow.repeating(going: { model.active && !ended }) {
-            let ok = await refresh(model.hub, wait: true)
+            let ok = await refresh(model.hub, wait: wait)
+            wait = ok
             let extra = backoff.extra(unavailable: unavailable != nil)
             if extra > .zero { try? await Task.sleep(for: extra) }
             return ok
         }
     }
 
-    private func followScreen(_ model: AppModel) async {
+    func followScreen(_ model: AppModel) async {
         await Follow.screens(bell: screenBell, shown: { Follow.readsScreen(draws: drawsTerminal, wanted: wantsTerminal, unavailable: unavailable != nil) },
                              going: { model.active && !ended }) {
             await loadTerminal(model.hub)
@@ -67,19 +63,26 @@ final class ConversationModel {
     /// False when it should be tried again later rather than at once.
     @discardableResult
     func refresh(_ hub: Hub?, wait: Bool = false) async -> Bool {
-        guard let hub else { return false }
+        guard let hub, !ended, !Task.isCancelled else { return false }
+        if !wait { refreshID += 1 }
+        let id = refreshID
+        let cursor = conversation.end
+        let after = wait && conversation.isLoaded ? cursor : nil
         let wasAvailable = unavailable == nil
         // The screen stands in for a conversation there's none of.
         defer { if wasAvailable, unavailable != nil { screenBell.ring() } }
         do {
-            if conversation.isLoaded {
-                let after = conversation.end
-                conversation.append(try await Follow.page(hub, source, after: after, before: nil, wait: wait), askedAfter: after)
+            let page = try await Follow.page(hub, source, after: after, before: nil, wait: wait)
+            guard !Task.isCancelled, id == refreshID, cursor == conversation.end, !ended else { return true }
+            if let after {
+                conversation.append(page, askedAfter: after)
             } else {
-                conversation.replace(with: try await Follow.page(hub, source, after: nil, before: nil))
+                conversation.refresh(with: page)
             }
             unavailable = nil
             error = nil
+            return true
+        } catch where Task.isCancelled || id != refreshID || cursor != conversation.end {
             return true
         } catch let e as HubError where e.code == "session_not_running" {
             ended = true
@@ -187,6 +190,7 @@ struct ConversationFeed: View {
                 .padding(.bottom, 24)
             }
             .defaultScrollAnchor(.bottom)
+            .refreshable { await convo.refresh(model.hub) }
             .modifier(TracksEnd(atEnd: $atEnd))
             // The first page replaces the loading placeholder, so go to its end; new messages follow
             // only if you were at the end.

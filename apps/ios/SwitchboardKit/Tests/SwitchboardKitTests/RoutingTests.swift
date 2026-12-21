@@ -153,6 +153,33 @@ private func page(_ json: String) throws -> Schemas.Transcript { try decode(json
     #expect(c.items.map(\.id) == ["a9"] && c.start == 5000)
 }
 
+@Test func aFreshTailRepairsAMissedMessageAndAnOldPollCannotUndoIt() throws {
+    var c = Conversation()
+    c.replace(with: try page(#"""
+    {"start":100,"end":400,"items":[
+      {"id":"first","kind":"user","text":"first","done":false,"failed":false},
+      {"id":"last","kind":"assistant","text":"last","done":false,"failed":false}]}
+    """#))
+    c.prepend(try page(#"""
+    {"start":0,"end":100,"items":[{"id":"earlier","kind":"user","text":"earlier","done":false,"failed":false}]}
+    """#), askedBefore: 100)
+    let latest = try page(#"""
+    {"start":100,"end":500,"items":[
+      {"id":"first","kind":"user","text":"first","done":false,"failed":false},
+      {"id":"missed","kind":"user","text":"mid-turn","done":false,"failed":false},
+      {"id":"last","kind":"assistant","text":"last","done":false,"failed":false}],
+     "queued":[{"id":"q","kind":"user","text":"next","done":false,"failed":false}]}
+    """#)
+    c.refresh(with: latest)
+    c.append(try page(#"{"start":400,"end":400,"items":[]}"#), askedAfter: 400)
+    #expect(c.end == 500 && c.start == 0 && c.queued.map(\.id) == ["q"])
+    #expect(c.items.map(\.id) == ["earlier", "first", "missed", "last"])
+    c.refresh(with: try page(#"""
+    {"start":200,"end":600,"items":[{"id":"other","kind":"user","text":"another log","done":false,"failed":false}]}
+    """#))
+    #expect(c.start == 200 && c.items.map(\.id) == ["other"] && c.queued.isEmpty)
+}
+
 @Test func anEarlierPageForAConversationSinceReplacedIsDropped() throws {
     var c = Conversation()
     c.replace(with: try page(#"""

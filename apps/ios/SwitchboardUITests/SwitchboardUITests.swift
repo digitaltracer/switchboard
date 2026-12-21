@@ -400,6 +400,20 @@ final class SwitchboardUITests: XCTestCase {
         for _ in 0..<12 where !(earlier.exists && earlier.isHittable) { feed.swipeDown(velocity: .fast) }
         earlier.tap()
         XCTAssertTrue(feed.staticTexts["add a search API"].waitForExistence(timeout: 10), app.debugDescription)
+        jump.tap()
+        XCTAssertTrue(jump.waitForNonExistence(timeout: 5))
+        app.buttons["messageBar"].tap()
+        let field = app.descendants(matching: .any)["composeField"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("add another example")
+        let send = app.buttons["composeSend"]
+        XCTAssertTrue(send.waitForEnabled(timeout: 10))
+        send.tap()
+        let answer = feed.staticTexts["I added the example."]
+        XCTAssertTrue(answer.waitForExistence(timeout: 6), "an outstanding poll must not delay the new turn")
+        XCTAssertTrue(answer.isHittable, "the open page followed the reply")
+        XCTAssertEqual(feed.staticTexts.matching(identifier: "add another example").count, 1)
+        XCTAssertTrue(feed.staticTexts["add a search API"].exists, "the older page is still loaded")
         app.buttons["Summary"].tap()
     }
 
