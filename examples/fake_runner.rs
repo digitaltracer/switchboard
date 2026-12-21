@@ -207,10 +207,17 @@ impl Handler for Fake {
             }
             Op::Read { .. } => Ok(json!({ "text": OUTPUT, "truncated": false, "untrusted": true })),
             Op::ReadAgent { ansi, .. } => {
-                let mut out = json!({ "text": OUTPUT, "untrusted": true });
+                let time = now_iso(0);
+                let gap = if time.as_bytes()[18].is_multiple_of(2) {
+                    "\n"
+                } else {
+                    ""
+                };
+                let screen = format!("{OUTPUT}\n{gap}{time}");
+                let mut out = json!({ "text": screen, "untrusted": true });
                 if ansi {
                     // The prompt on its shaded band, as Claude draws it.
-                    let (first, rest) = OUTPUT.split_once('\n').unwrap_or((OUTPUT, ""));
+                    let (first, rest) = screen.split_once('\n').unwrap();
                     out["ansi"] = json!(format!("\x1b[48;2;55;55;55m{first}\x1b[0m\n{rest}"));
                 }
                 Ok(out)

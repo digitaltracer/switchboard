@@ -640,16 +640,15 @@ struct TerminalView: View {
     var ansi: String?
 
     var body: some View {
-        Group {
-            if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text("The screen is blank.").font(Face.sub).foregroundStyle(Ink.codeDim)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ZoomableText(text: text, ansi: ansi)
+        let blank = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        ZoomableText(text: blank ? "" : text, ansi: ansi)
+            .opacity(blank ? 0 : 1)
+            .accessibilityHidden(blank)
+            .overlay {
+                if blank { Text("The screen is blank.").font(Face.sub).foregroundStyle(Ink.codeDim) }
             }
-        }
-        .background(Ink.term)
-        .accessibilityIdentifier("terminal")
+            .background(Ink.term)
+            .accessibilityIdentifier("terminal")
     }
 }
 
@@ -664,6 +663,7 @@ private struct ZoomableText: UIViewRepresentable {
         scroll.delegate = context.coordinator
         scroll.backgroundColor = .clear
         scroll.maximumZoomScale = 1.5
+        scroll.bouncesZoom = false
         scroll.contentInset = UIEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
         let label = UILabel()
         label.numberOfLines = 0
@@ -681,7 +681,7 @@ private struct ZoomableText: UIViewRepresentable {
     }
 
     func updateUIView(_ scroll: Scroll, context: Context) {
-        context.coordinator.show(text, ansi: ansi, in: scroll)
+        if !text.isEmpty { context.coordinator.show(text, ansi: ansi, in: scroll) }
     }
 
     final class Scroll: UIScrollView {
@@ -695,8 +695,8 @@ private struct ZoomableText: UIViewRepresentable {
     final class Coordinator: NSObject, UIScrollViewDelegate {
         var label: UILabel?
         private var shown: (String, String?)?
-        private var fitted = false
         private var width: CGFloat = 0
+        private var textWidth: CGFloat = 0
 
         func viewForZooming(in scrollView: UIScrollView) -> UIView? { label }
 
@@ -704,18 +704,23 @@ private struct ZoomableText: UIViewRepresentable {
         func show(_ text: String, ansi: String?, in scroll: UIScrollView) {
             guard let label, shown.map({ $0 != (text, ansi) }) ?? true else { return }
             shown = (text, ansi)
-            let atBottom = !fitted || scroll.contentOffset.y >= bottom(scroll) - 24
-            let zoom = scroll.zoomScale
-            scroll.zoomScale = 1
+            let offset = scroll.contentOffset
+            let atBottom = offset.y >= bottom(scroll) - 24
             if let ansi { label.attributedText = Self.coloured(ansi, font: label.font) } else { label.text = text }
             label.accessibilityLabel = text
             let size = label.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude))
-            label.frame = CGRect(origin: .zero, size: size)
-            scroll.contentSize = size
-            scroll.zoomScale = zoom
-            fitted = false
+            guard label.bounds.size != size else { return }
+            // UIScrollView owns the label's zoom transform, including during a pinch.
+            label.bounds.size = size
+            let scaled = CGSize(width: size.width * scroll.zoomScale, height: size.height * scroll.zoomScale)
+            label.center = CGPoint(x: scaled.width / 2, y: scaled.height / 2)
+            scroll.contentSize = scaled
+            let first = width == 0
             fit(scroll)
-            if atBottom { scroll.contentOffset.y = bottom(scroll) }
+            guard !first, !scroll.isZooming, !scroll.isDragging, !scroll.isDecelerating else { return }
+            let right = scroll.contentSize.width - scroll.bounds.width + scroll.contentInset.right
+            scroll.contentOffset = CGPoint(x: max(-scroll.contentInset.left, min(offset.x, right)),
+                                           y: atBottom ? bottom(scroll) : min(offset.y, bottom(scroll)))
         }
 
         /// The screen's own colours on the dark background; dim text is drawn at half strength.
@@ -742,16 +747,21 @@ private struct ZoomableText: UIViewRepresentable {
 
         /// The smallest zoom shows the whole width; the first layout starts there.
         func fit(_ scroll: UIScrollView) {
-            guard let label, label.bounds.width > 0, scroll.bounds.width > 0 else { return }
+            guard let label, label.bounds.width > 0, !scroll.isZooming else { return }
             let available = scroll.bounds.width - scroll.contentInset.left - scroll.contentInset.right
+            guard available > 0, scroll.bounds.width != width || label.bounds.width != textWidth else { return }
+            let first = width == 0
+            width = scroll.bounds.width
+            textWidth = label.bounds.width
             let minimum = min(1, available / label.bounds.width)
-            guard !fitted || scroll.bounds.width != width else { return }
             let wasAtMinimum = scroll.zoomScale <= scroll.minimumZoomScale + 0.001
             scroll.minimumZoomScale = minimum
-            if !fitted || wasAtMinimum || scroll.zoomScale < minimum { scroll.zoomScale = minimum }
-            if !fitted { scroll.contentOffset = CGPoint(x: -scroll.contentInset.left, y: bottom(scroll)) }
-            fitted = true
-            width = scroll.bounds.width
+            if first || wasAtMinimum || scroll.zoomScale < minimum { scroll.zoomScale = minimum }
+            if first { scroll.contentOffset = CGPoint(x: -scroll.contentInset.left, y: bottom(scroll)) }
+        }
+
+        func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
+            fit(scrollView)
         }
 
         @objc func doubleTap(_ g: UITapGestureRecognizer) {

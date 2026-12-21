@@ -135,6 +135,14 @@ final class SwitchboardUITests: XCTestCase {
             app.buttons["Screen"].tap()
             XCTAssertTrue(app.descendants(matching: .any)["terminal"].waitForExistence(timeout: 10))
             snapshot(app, "terminal")
+            let output = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Compiling kraft-core'")).firstMatch
+            XCTAssertTrue(output.waitForExistence(timeout: 5))
+            let fitted = output.frame.width
+            let original = output.label
+            output.pinch(withScale: 1.8, velocity: 1)
+            sleep(2)
+            XCTAssertNotEqual(original, output.label, "the screen refreshed")
+            XCTAssertGreaterThan(output.frame.width, fitted * 1.2, "the live screen kept the pinch")
             // The system's edge swipe goes back, even from the last of the page's tabs.
             app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
                 .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
