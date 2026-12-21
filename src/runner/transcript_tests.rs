@@ -420,6 +420,26 @@ fn a_big_growth_comes_in_pieces_from_where_the_last_page_ended() {
 }
 
 #[test]
+fn a_burst_of_live_messages_keeps_the_first_and_continues_at_the_next() {
+    let first = said_n("first", 1);
+    let burst = said_n("next", MAX_ITEMS + 5);
+    let (_d, path) = log(&format!("{first}{burst}"));
+    let after = first.len() as u64;
+    let page = read_page(&path, Some(after), None).unwrap();
+    assert_eq!(page.start, after);
+    assert_eq!(page.items.len(), MAX_ITEMS);
+    let more = read_page(&path, Some(page.end), None).unwrap();
+    let mut seen = texts(&page);
+    seen.extend(texts(&more));
+    assert_eq!(
+        seen,
+        (0..MAX_ITEMS + 5)
+            .map(|i| format!("next{i}"))
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
 fn only_the_latest_items_are_kept() {
     let text: String = (0..MAX_ITEMS + 20)
         .map(|i| {

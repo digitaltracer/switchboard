@@ -222,7 +222,14 @@ fn read_with_questions(
                 &[][..],
             ),
         };
-        return Ok(page(a, end, body));
+        let items = parse(lines(a, body));
+        // A busy live page must stop before the next line, never trim messages off the front.
+        if let Some((split, _)) = items.get(MAX_ITEMS)
+            && *split > a
+        {
+            return Ok(page(a, *split, &body[..(*split - a) as usize]));
+        }
+        return Ok(trimmed(a, end, items));
     }
     let end = line_start(&mut file, before.unwrap_or(len).min(len))?;
     // Windows read back from `end`, newest first, until enough is shown.
