@@ -87,9 +87,10 @@ struct AgentPage: View {
         return .agent(machine: a.machine, name: a.name, label: title)
     }
     private var status: SessionStatus? {
-        if let target, model.awaiting[AppModel.saidKey(for: target)] != nil { return .sent }
-        if let s = session { return SessionStatus(s) }
-        return info.map { SessionStatus(agentStatus: $0.agentStatus) }
+        guard let me else { return nil }
+        if let target, let pending = model.awaiting[AppModel.saidKey(for: target)],
+           pending.status == me.agentStatus { return .sent }
+        return me.status
     }
     private var running: Bool { session?.lifecycle == "running" }
     /// The agent's pane, for its dialog.

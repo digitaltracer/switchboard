@@ -160,10 +160,11 @@ extension HerdrSession.Agent {
         }
     }
 
-    /// Herdr's view of it: `idle`, `working`, `blocked`, `done`, or `ended`.
+    /// A pending approval or stuck hook takes precedence over the last terminal status.
     public var agentStatus: String {
         switch self {
-        case .task(let s): HerdrSession.liveLifecycles.contains(s.lifecycle) ? s.agentStatus : "ended"
+        case .task(let s) where !HerdrSession.liveLifecycles.contains(s.lifecycle): "ended"
+        case .task(let s): needsYou ? "blocked" : s.agentStatus
         case .live(let a): a.agentStatus
         case .ended: "ended"
         }

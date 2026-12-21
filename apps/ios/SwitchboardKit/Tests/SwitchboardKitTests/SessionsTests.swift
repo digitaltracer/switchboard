@@ -66,6 +66,15 @@ private func ended(_ name: String, at: Int64, space: String? = nil) throws -> Sc
     #expect(spaces.labeled(.agent(machine: "vps", name: live.name)).label == "t15v")
 }
 
+@Test func aStuckTaskCannotAlsoBeWorkingOrDone() throws {
+    var s = try task("a", herdr: "hc")
+    s.hookFailed = true
+    for status in ["working", "done"] {
+        s.agentStatus = status
+        #expect(HerdrSession.Agent.task(s).agentStatus == "blocked")
+    }
+}
+
 @Test func agentsGroupBySessionWithEndedOnesLast() throws {
     let groups = HerdrSession.group(
         sessions: [try task("9f3c", herdr: "kraft-9f3c"), try task("0000", herdr: "kraft-0000", lifecycle: "exited", updated: 500)],
