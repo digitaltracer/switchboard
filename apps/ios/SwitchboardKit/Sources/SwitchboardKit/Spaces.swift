@@ -25,12 +25,15 @@ public struct AgentSpace: Identifiable, Hashable, Sendable {
     public let title: String
     public internal(set) var live: [HerdrSession.Agent] = []
     public internal(set) var ended: [HerdrSession.Agent] = []
+    /// The Herdr app's own spaces by this name, listed whether or not an agent runs in them.
+    public internal(set) var open: [Schemas.SpaceView] = []
 
     public var id: Key { key }
     public var isHerdrApp: Bool { key.session == HerdrSession.herdrApp }
     /// `hc` for the Herdr app, `herdr` for a Herdr terminal.
     public var backend: String { isHerdrApp ? "hc" : "herdr" }
-    public var isEnded: Bool { live.isEmpty }
+    /// Nothing runs in it and the Herdr app no longer has it.
+    public var isEnded: Bool { live.isEmpty && open.isEmpty }
     public var agents: [HerdrSession.Agent] { live + ended }
     public var endedAt: Int64 { ended.map(\.endedAt).max() ?? 0 }
     /// Holds a session Switchboard started.
@@ -47,12 +50,21 @@ public struct AgentSpace: Identifiable, Hashable, Sendable {
         return name == title ? title : "\(title) › \(name)"
     }
 
-    /// Every space, live ones in title order, then those that ended, latest first.
+    /// Every space, live ones in title order, then those that ended, latest first. `open` are the
+    /// Herdr app's own, so one with no agent is there to start something in.
     public static func group(sessions: [Schemas.Session], agents: [Schemas.AgentView],
-                             ended: [Schemas.EndedAgent], machine: String? = nil,
+                             ended: [Schemas.EndedAgent], open: [Schemas.SpaceView] = [], machine: String? = nil,
                              since: Int64?) -> [AgentSpace] {
-        let all = HerdrSession.group(sessions: sessions, agents: agents, ended: ended, machine: machine, since: since)
+        var all = HerdrSession.group(sessions: sessions, agents: agents, ended: ended, machine: machine, since: since)
             .flatMap(split)
+        for s in open where machine == nil || s.machineId == machine {
+            let key = Key(machine: s.machineId, session: HerdrSession.herdrApp, space: s.name)
+            if let i = all.firstIndex(where: { $0.key == key }) {
+                all[i].open.append(s)
+            } else {
+                all.append(AgentSpace(key: key, title: s.name, open: [s]))
+            }
+        }
         let live = all.filter { !$0.isEnded }
             .sorted { ($0.title.lowercased(), $0.key.machine) < ($1.title.lowercased(), $1.key.machine) }
         let done = all.filter(\.isEnded).sorted { $0.endedAt > $1.endedAt }

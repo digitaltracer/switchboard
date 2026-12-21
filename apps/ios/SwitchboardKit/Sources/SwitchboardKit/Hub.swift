@@ -323,13 +323,19 @@ public final class Hub: Sendable {
     }
 
     /// `backend` is `hc` or `herdr`; nil leaves it to the machine's runner. `spaceId` is a Herdr
-    /// app space for its tab to open in, instead of a new space.
+    /// app space for its tab to open in, instead of a new space. `place` is the folder it works in.
     public func start(project: String, prompt: String, machine: String?, agent: String?, notify: Bool, requestId: String,
-                      backend: String? = nil, spaceId: String? = nil) async throws -> Schemas.StartResponse {
-        try await Self.unwrap {
+                      backend: String? = nil, spaceId: String? = nil,
+                      place: StartPlace = .project) async throws -> Schemas.StartResponse {
+        let (folder, worktree): (String?, String?) = switch place {
+        case .project: (nil, nil)
+        case .folder(let path): (path, nil)
+        case .worktree(let name): (nil, name)
+        }
+        return try await Self.unwrap {
             try await client.startSession(body: .json(.init(
                 projectId: project, prompt: prompt, machineId: machine, agent: agent, notify: notify, requestId: requestId,
-                backend: backend, spaceId: spaceId
+                backend: backend, spaceId: spaceId, folder: folder, worktree: worktree
             ))).ok.body.json
         }
     }
@@ -580,6 +586,15 @@ public final class Hub: Sendable {
 
     public func setAwaySettings(_ s: Schemas.AwaySettingsView) async throws {
         _ = try await Self.unwrap { try await client.setAwaySettings(body: .json(s)).noContent }
+    }
+
+    /// Where worktrees made from now on go.
+    public func worktreeSettings() async throws -> Schemas.WorktreeSettingsView {
+        try await Self.unwrap { try await client.getWorktreeSettings().ok.body.json }
+    }
+
+    public func setWorktreeSettings(_ s: Schemas.WorktreeSettingsView) async throws {
+        _ = try await Self.unwrap { try await client.setWorktreeSettings(body: .json(s)).noContent }
     }
 
     public func shipButtons() async throws -> Schemas.ShipButtons {

@@ -282,6 +282,9 @@ struct AgentPage: View {
                                 .padding(.horizontal, 14)
                                 .background(Ink.sf, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                                 .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Ink.line) }
+                            if session?.inPlace == true {
+                                Note(text: "Everything changed in this folder since it started, by anyone.").padding(.top, 8)
+                            }
                         }
                         .id("changes")
                     }
@@ -408,6 +411,7 @@ struct AgentPage: View {
                 }
             }
             if let b = s.branch { FieldRow("Branch", value: b, mono: true) }
+            if let f = s.folder { FieldRow("Folder", value: f, mono: true) }
             Hairline()
         }
         .padding(.top, 8)
@@ -508,16 +512,19 @@ struct AgentPage: View {
     @ViewBuilder
     private var lifecycleSheet: some View {
         let name = session?.label ?? "this session"
+        let inPlace = session?.inPlace == true
+        let kept = inPlace ? "The folder it works in is left as it is."
+            : "The worktree goes only if it is clean and merged. The branch is always kept."
         if running {
             ChoiceSheet(title: "Stop or delete \(name)?", choices: [
-                .init(title: "Stop", detail: "Ends the agent. The worktree and branch stay.") { Task { await stop() } },
-                .init(title: "Delete", detail: "Also removes its Herdr session. The worktree goes only if it is clean and merged. The branch is always kept.") {
+                .init(title: "Stop", detail: inPlace ? "Ends the agent. \(kept)" : "Ends the agent. The worktree and branch stay.") { Task { await stop() } },
+                .init(title: "Delete", detail: "Also removes its Herdr session. \(kept)") {
                     Task { await delete() }
                 },
             ])
         } else {
             ChoiceSheet(title: "Delete \(name)?", choices: [
-                .init(title: "Delete", detail: "Removes its Herdr session. The worktree goes only if it is clean and merged. The branch is always kept.") {
+                .init(title: "Delete", detail: "Removes its Herdr session. \(kept)") {
                     Task { await delete() }
                 },
             ])

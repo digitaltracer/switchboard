@@ -107,7 +107,7 @@ public enum RouteOptions {
     private static func startOption(_ project: String, machine: String?, action: RouteOption.Action) -> RouteOption {
         RouteOption(
             id: "start:\(project)", title: "New task in \(project)",
-            detail: [machine.map { "On \($0)" }, "its own branch"].compactMap { $0 }.joined(separator: " · "),
+            detail: machine.map { "On \($0), in the project’s folder" } ?? "In the project’s folder",
             isNew: true, action: action, verb: "Start a task in \(project)"
         )
     }

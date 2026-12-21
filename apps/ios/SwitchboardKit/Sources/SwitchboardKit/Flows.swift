@@ -24,11 +24,11 @@ public enum StartState: Equatable, Sendable {
 public enum StartFlow {
     public static func run(
         hub: Hub, project: String, prompt: String, machine: String?, agent: String?, notify: Bool, requestId: String,
-        backend: String? = nil, spaceId: String? = nil
+        backend: String? = nil, spaceId: String? = nil, place: StartPlace = .project
     ) async -> StartState {
         do {
             let r = try await hub.start(project: project, prompt: prompt, machine: machine, agent: agent, notify: notify,
-                                        requestId: requestId, backend: backend, spaceId: spaceId)
+                                        requestId: requestId, backend: backend, spaceId: spaceId, place: place)
             return .started(sessionId: r.sessionId, alreadyRunning: r.outcome == "deduplicated")
         } catch HubError.unreachable {
             return .unknown(requestId: requestId)

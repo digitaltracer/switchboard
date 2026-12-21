@@ -215,6 +215,38 @@ final class SwitchboardUITests: XCTestCase {
         snapshot(app, "agent-answered")
         goHome(app)
 
+        // A space with no agent is listed and takes one, in a folder open there, with no worktree
+        // until the switch asks for it.
+        app.buttons["Spaces"].tap()
+        let quiet = app.buttons["space-code-reviews"]
+        for _ in 0..<4 where !(quiet.exists && quiet.isHittable) { app.swipeUp() }
+        XCTAssertTrue(quiet.waitForExistence(timeout: 15), app.debugDescription)
+        quiet.tap()
+        XCTAssertTrue(app.buttons["newAgentHere"].waitForExistence(timeout: 10), app.debugDescription)
+        snapshot(app, "space-quiet")
+        app.buttons["newAgentHere"].tap()
+        let quietPrompt = app.textFields["promptField"]
+        XCTAssertTrue(quietPrompt.waitForExistence(timeout: 10), app.debugDescription)
+        quietPrompt.tap()
+        quietPrompt.typeText("Review the retry module")
+        app.swipeUp()
+        let folder = app.buttons["folderPicker"]
+        XCTAssertTrue(folder.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(folder.label.contains("~/work/demo-reviews"), folder.label)
+        XCTAssertTrue(app.staticTexts["folderBlocked"].exists, "a folder in no project says why")
+        snapshot(app, "start-quiet-space")
+        let toggle = app.switches["worktreeToggle"]
+        for _ in 0..<3 where !toggle.isHittable { app.swipeUp() }
+        XCTAssertEqual(toggle.value as? String, "0", "off until asked for")
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        let path = app.staticTexts["worktreePath"]
+        XCTAssertTrue(path.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(path.label.hasPrefix("~/work/demo-review-retry-module,"), path.label)
+        snapshot(app, "start-worktree")
+        app.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(quietPrompt.waitForNonExistence(timeout: 5))
+        goHome(app)
+
         // A Herdr app space takes a new session from its page, with the space given and not chosen.
         app.buttons["Spaces"].tap()
         let atlas = app.buttons["space-atlas-web"]

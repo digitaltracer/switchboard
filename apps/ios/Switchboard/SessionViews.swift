@@ -5,6 +5,7 @@ extension AgentSpace {
     /// "3 agents · 1 needs you · 1 working", or when it ended.
     var summary: String {
         if isEnded { return "Ended \(Ago.long(endedAt))" }
+        if live.isEmpty { return "No agents" }
         var parts = ["\(live.count) \(live.count == 1 ? "agent" : "agents")"]
         let needs = live.filter(\.needsYou).count
         let working = live.filter { $0.agentStatus == "working" }.count
@@ -209,6 +210,7 @@ struct SpacePage: View {
                     FieldRow("Where", value: "\(app ? "Herdr app" : "Herdr terminal") on \(key.machine)", first: true)
                     if app {
                         FieldRow("Find it under", value: key.space.map { "the space “\($0)”" } ?? "no space")
+                        ForEach(space?.folders ?? [], id: \.path) { f in FieldRow("Folder", value: f.path, mono: true) }
                     } else {
                         if let ws = key.space { FieldRow("Workspace", value: ws) }
                         FieldRow(label: "Attach") {
@@ -236,7 +238,7 @@ struct SpacePage: View {
         }
         .sheet(isPresented: $starting) {
             if let space, let id = space.spaceId {
-                StartSheet(project: space.project, into: .init(spaceId: id, title: space.title, machine: key.machine)) { _ in
+                StartSheet(project: space.project, into: .init(spaceId: id, title: space.title, machine: key.machine, folders: space.folders)) { _ in
                     starting = false
                     Task { await model.refreshAgents() }
                 }

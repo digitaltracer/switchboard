@@ -366,9 +366,9 @@ struct HomeView: View {
         SectionHead("Try saying")
         Button { voice.listen(to: nil) } label: {
             if let p = model.projects.first?.id {
-                example("“In \(p), fix the flaky retry test.”", "Starts a new task in \(p), on its own branch", first: true)
+                example("“In \(p), fix the flaky retry test.”", "Starts a new task in \(p)", first: true)
             } else {
-                example("“Fix the flaky retry test.”", "Starts a new task, on its own branch", first: true)
+                example("“Fix the flaky retry test.”", "Starts a new task", first: true)
             }
         }
         .buttonStyle(.plain)

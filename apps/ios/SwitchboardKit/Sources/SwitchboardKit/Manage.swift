@@ -45,10 +45,10 @@ extension HerdrSession.Agent {
 extension AgentSpace {
     static let severalShare = "Several spaces share this name."
 
-    /// The ids its live agents give for their space.
-    private var spaceIds: Set<String?> { Set(live.map(\.spaceId)) }
+    /// The ids its live agents give for their space, and the Herdr app's own for it.
+    private var spaceIds: Set<String?> { Set(live.map(\.spaceId) + open.map(\.spaceId)) }
 
-    /// The one id its live agents' space goes by; nil when none says, or they disagree.
+    /// The one id the space goes by; nil when none says, or they disagree.
     public var spaceId: String? {
         let ids = spaceIds
         return ids.count == 1 ? ids.first ?? nil : nil
@@ -57,7 +57,7 @@ extension AgentSpace {
     /// A Herdr app space, or a Herdr workspace the phone shows by name. A space shown under its
     /// Herdr session's name can't be renamed: Herdr has no way to rename a session.
     public var rename: Offer {
-        if live.isEmpty { return .hidden }
+        if isEnded { return .hidden }
         if !isHerdrApp, key.space == nil {
             return .no("This Herdr session's name is fixed. Rename a workspace at the Mac.")
         }
@@ -68,7 +68,7 @@ extension AgentSpace {
     /// A new session's tab can open in a Herdr app space. In a Herdr terminal each session gets
     /// a Herdr session of its own, so nothing is added to one from the phone.
     public var newAgent: Offer {
-        if live.isEmpty { return .hidden }
+        if isEnded { return .hidden }
         if !isHerdrApp { return .no("New agents here start at the Mac.") }
         if key.space == nil { return .hidden }
         return shared(else: "Start it at the Mac.")
@@ -78,6 +78,12 @@ extension AgentSpace {
         let ids = spaceIds
         if ids == [nil] { return .hidden }
         return ids.count == 1 ? .yes : .no("\(Self.severalShare) \(advice)")
+    }
+
+    /// The folders open in it, each once.
+    public var folders: [Schemas.SpaceFolderView] {
+        var seen = Set<String>()
+        return open.flatMap(\.folders).filter { seen.insert($0.path).inserted }
     }
 
     /// The project its Switchboard sessions share, to start another in; nil when they differ.

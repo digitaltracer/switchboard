@@ -50,6 +50,8 @@ final class AppModel {
     private(set) var agents: [Schemas.AgentView] = []
     /// Those that ended in the last day.
     private(set) var ended: [Schemas.EndedAgent] = []
+    /// The Herdr app's spaces, those with no agent too.
+    private(set) var openSpaces: [Schemas.SpaceView] = []
     /// What agents did while this phone was away, until "Mark all read".
     private(set) var away: Schemas.Activity?
     /// The opt-in summary of `away`; on failure the facts stay.
@@ -254,6 +256,7 @@ final class AppModel {
         sessions = []
         agents = []
         ended = []
+        openSpaces = []
         projects = []
         machines = []
         current = nil
@@ -354,6 +357,7 @@ final class AppModel {
         guard let list = try? await hub.agents(activity: activity) else { return }
         agents = list.agents
         ended = list.ended ?? []
+        openSpaces = list.spaces ?? []
         agentsLoaded = true
         if activity { tileLines = TileLines(list) }
         settleAwaiting()
@@ -401,7 +405,7 @@ final class AppModel {
 
     /// Every space with its agents, the Herdr app's and the Herdr terminal's alike.
     func spaces(machine: String? = nil, since: Int64?) -> [AgentSpace] {
-        AgentSpace.group(sessions: sessions, agents: agents, ended: ended, machine: machine, since: since)
+        AgentSpace.group(sessions: sessions, agents: agents, ended: ended, open: openSpaces, machine: machine, since: since)
     }
 
     // The session list, long-polled: the hub answers when something newer than our revision exists.
