@@ -355,16 +355,17 @@ class Hub private constructor(
 
     /**
      * [backend] is `hc` or `herdr`; null leaves it to the machine's runner. [spaceId] is a Herdr
-     * app space for its tab to open in, instead of a new space.
+     * app space for its tab to open in, instead of a new space. [place] is the folder it works in.
      */
     suspend fun start(
         project: String, prompt: String, machine: String?, agent: String?, notify: Boolean, requestId: String,
-        backend: String? = null, spaceId: String? = null,
+        backend: String? = null, spaceId: String? = null, place: StartPlace = StartPlace.Project,
     ): StartResponse = authed {
         sessions.startSession(
             StartRequest(
                 projectId = project, prompt = prompt, requestId = requestId, machineId = machine, agent = agent,
                 notify = notify, backend = backend, spaceId = spaceId,
+                folder = (place as? StartPlace.Folder)?.path, worktree = (place as? StartPlace.Worktree)?.name,
             ),
         )
     }
@@ -526,6 +527,11 @@ class Hub private constructor(
     suspend fun awaySettings(): com.digitaltracer.switchboard.api.models.AwaySettingsView = authed { devicesApi.getAwaySettings() }
 
     suspend fun setAwaySettings(s: com.digitaltracer.switchboard.api.models.AwaySettingsView) = authed { devicesApi.setAwaySettings(s) }
+
+    /** Where worktrees made from now on go. */
+    suspend fun worktreeSettings(): com.digitaltracer.switchboard.api.models.WorktreeSettingsView = authed { devicesApi.getWorktreeSettings() }
+
+    suspend fun setWorktreeSettings(s: com.digitaltracer.switchboard.api.models.WorktreeSettingsView) = authed { devicesApi.setWorktreeSettings(s) }
 
     suspend fun shipButtons(): com.digitaltracer.switchboard.api.models.ShipButtons = authed { agentsApi.getShipButtons() }
 

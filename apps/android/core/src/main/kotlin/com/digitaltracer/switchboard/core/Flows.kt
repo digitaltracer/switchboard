@@ -28,9 +28,9 @@ sealed interface StartState {
 object StartFlow {
     suspend fun run(
         hub: Hub, project: String, prompt: String, machine: String?, agent: String?, notify: Boolean, requestId: String,
-        backend: String? = null, spaceId: String? = null,
+        backend: String? = null, spaceId: String? = null, place: StartPlace = StartPlace.Project,
     ): StartState = try {
-        val r = hub.start(project, prompt, machine, agent, notify, requestId, backend, spaceId)
+        val r = hub.start(project, prompt, machine, agent, notify, requestId, backend, spaceId, place)
         StartState.Started(r.sessionId, alreadyRunning = r.outcome == "deduplicated")
     } catch (e: HubError) {
         if (e.outcomeUnknown) StartState.Unknown(requestId) else StartState.Failed(e.message.orEmpty())

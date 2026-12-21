@@ -3,6 +3,8 @@ package com.digitaltracer.switchboard.core
 import com.digitaltracer.switchboard.api.models.AgentView
 import com.digitaltracer.switchboard.api.models.EndedAgent
 import com.digitaltracer.switchboard.api.models.Session
+import com.digitaltracer.switchboard.api.models.SpaceFolderView
+import com.digitaltracer.switchboard.api.models.SpaceView
 
 /**
  * One group of agents as the phone lists it, wherever it lives: a space in the Herdr app, or a
@@ -16,6 +18,8 @@ data class AgentSpace(
     val title: String,
     val live: List<HerdrSession.Agent>,
     val ended: List<HerdrSession.Agent>,
+    /** The Herdr app's own spaces by this name, listed whether or not an agent runs in them. */
+    val open: List<SpaceView> = emptyList(),
 ) {
     /** [space] is null for the whole of a terminal session, or the Herdr app's agents outside every space. */
     data class Key(val machine: String, val session: String, val space: String?)
@@ -24,9 +28,14 @@ data class AgentSpace(
 
     /** `hc` for the Herdr app, `herdr` for a Herdr terminal. */
     val backend get() = if (isHerdrApp) "hc" else "herdr"
-    val isEnded get() = live.isEmpty()
+
+    /** Nothing runs in it and the Herdr app no longer has it. */
+    val isEnded get() = live.isEmpty() && open.isEmpty()
     val agents get() = live + ended
     val endedAt get() = ended.maxOfOrNull { it.endedAt } ?: 0
+
+    /** The folders open in it, each once. */
+    val folders: List<SpaceFolderView> get() = open.flatMap { it.folders }.distinctBy { it.path }
 
     /** Holds a session Switchboard started. */
     val fromSwitchboard get() = agents.any { it is HerdrSession.Agent.Task }
@@ -41,12 +50,22 @@ data class AgentSpace(
     }
 
     companion object {
-        /** Every space, live ones in title order, then those that ended, latest first. */
+        /**
+         * Every space, live ones in title order, then those that ended, latest first. [open] are
+         * the Herdr app's own, so one with no agent is there to start something in.
+         */
         fun group(
             sessions: List<Session>, agents: List<AgentView>, ended: List<EndedAgent>,
-            machine: String? = null, since: Long?,
+            open: List<SpaceView> = emptyList(), machine: String? = null, since: Long?,
         ): List<AgentSpace> {
-            val all = HerdrSession.group(sessions, agents, ended, machine, since).flatMap(::split)
+            val all = HerdrSession.group(sessions, agents, ended, machine, since).flatMap(::split).toMutableList()
+            for (s in open) {
+                if (machine != null && s.machineId != machine) continue
+                val key = Key(s.machineId, HerdrSession.HERDR_APP, s.name)
+                val i = all.indexOfFirst { it.key == key }
+                if (i >= 0) all[i] = all[i].copy(open = all[i].open + s)
+                else all += AgentSpace(key, s.name, emptyList(), emptyList(), listOf(s))
+            }
             val live = all.filter { !it.isEnded }.sortedWith(compareBy({ it.title.lowercase() }, { it.key.machine }))
             val done = all.filter { it.isEnded }.sortedByDescending { it.endedAt }
             return live + done

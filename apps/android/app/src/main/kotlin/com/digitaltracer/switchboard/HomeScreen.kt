@@ -370,7 +370,7 @@ private fun Now(
         val first = p.firstOrNull()
         Example(
             if (first != null) "“In $first, fix the flaky retry test.”" else "“Fix the flaky retry test.”",
-            if (first != null) "Starts a new task in $first, on its own branch" else "Starts a new task, on its own branch", true,
+            if (first != null) "Starts a new task in $first" else "Starts a new task", true,
         ) {
             listen(null, false)
         }

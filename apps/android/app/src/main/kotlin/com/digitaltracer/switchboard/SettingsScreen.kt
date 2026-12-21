@@ -121,6 +121,7 @@ fun SettingsScreen(model: AppModel) {
                 SectionHead("Ship actions")
                 InboxRow("Buttons on a finished session", modifier = Modifier.testTag("shipSettings"), first = true, onClick = { model.path.add(Route.ShipSettings) }, trailing = { Chevron() })
                 Hairline()
+                WorktreeSettingsSection(model)
                 AwaySettingsSection(model)
                 LockScreenSection(model)
             }

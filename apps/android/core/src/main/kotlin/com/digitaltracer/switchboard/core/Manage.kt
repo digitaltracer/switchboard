@@ -40,10 +40,10 @@ val HerdrSession.Agent.isHerdrAgent: Boolean
 
 private const val SEVERAL_SHARE = "Several spaces share this name."
 
-/** The ids its live agents give for their space. */
-private val AgentSpace.spaceIds: Set<String?> get() = live.map { it.spaceId }.toSet()
+/** The ids its live agents give for their space, and the Herdr app's own for it. */
+private val AgentSpace.spaceIds: Set<String?> get() = (live.map { it.spaceId } + open.map { it.spaceId }).toSet()
 
-/** The one id its live agents' space goes by; null when none says, or they disagree. */
+/** The one id the space goes by; null when none says, or they disagree. */
 val AgentSpace.spaceId: String? get() = spaceIds.singleOrNull()
 
 /**
@@ -52,7 +52,7 @@ val AgentSpace.spaceId: String? get() = spaceIds.singleOrNull()
  */
 val AgentSpace.rename: Offer
     get() = when {
-        live.isEmpty() -> Offer.Hidden
+        isEnded -> Offer.Hidden
         !isHerdrApp && key.space == null -> Offer.No("This Herdr session's name is fixed. Rename a workspace at the Mac.")
         key.space == null -> Offer.Hidden
         else -> shared("Rename one at the Mac.")
@@ -64,7 +64,7 @@ val AgentSpace.rename: Offer
  */
 val AgentSpace.newAgent: Offer
     get() = when {
-        live.isEmpty() -> Offer.Hidden
+        isEnded -> Offer.Hidden
         !isHerdrApp -> Offer.No("New agents here start at the Mac.")
         key.space == null -> Offer.Hidden
         else -> shared("Start it at the Mac.")

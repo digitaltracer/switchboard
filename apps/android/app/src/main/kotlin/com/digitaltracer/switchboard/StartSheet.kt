@@ -51,10 +51,13 @@ import androidx.compose.ui.unit.dp
 import com.digitaltracer.switchboard.api.models.BackendOption
 import com.digitaltracer.switchboard.api.models.Machine
 import com.digitaltracer.switchboard.api.models.Project
+import com.digitaltracer.switchboard.api.models.SpaceFolderView
 import com.digitaltracer.switchboard.api.models.StartOptions
 import com.digitaltracer.switchboard.core.HubError
 import com.digitaltracer.switchboard.core.StartFlow
+import com.digitaltracer.switchboard.core.StartPlace
 import com.digitaltracer.switchboard.core.StartState
+import com.digitaltracer.switchboard.core.WorktreeName
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -62,12 +65,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-/** A Herdr app space the session's tab opens in, instead of a new space. */
-data class StartInto(val spaceId: String, val title: String, val machine: String)
+/** A Herdr app space the session's tab opens in, instead of a new space; [folders] are where its terminals are. */
+data class StartInto(val spaceId: String, val title: String, val machine: String, val folders: List<SpaceFolderView> = emptyList())
 
 /**
  * New session: the prompt, typed or dictated; whether it opens in the Herdr app or a Herdr
- * terminal; and the project, machine and agent. A lost answer becomes "outcome unknown" and is
+ * terminal; the project, machine and agent; and the folder it works in, a new worktree only when
+ * asked for. A lost answer becomes "outcome unknown" and is
  * reconciled by request id; the same start within a minute comes back as "already running".
  * With [into], it opens in that space and there is no choice of where.
  */
@@ -87,6 +91,11 @@ fun StartSheet(model: AppModel, voice: Voice, initialProject: String?, into: Sta
     var optionsError by remember { mutableStateOf<String?>(null) }
     // The hub predates choosing where a session opens.
     var hubTooOld by remember { mutableStateOf(false) }
+    // One of the space's folders; null for the project's own.
+    var folder by remember { mutableStateOf<String?>(null) }
+    var worktree by remember { mutableStateOf(false) }
+    // What was typed for the worktree's name; null while it follows the prompt.
+    var typedName by remember { mutableStateOf<String?>(null) }
     var state by remember { mutableStateOf<StartState?>(null) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var sending by remember { mutableStateOf(false) }
@@ -100,6 +109,22 @@ fun StartSheet(model: AppModel, voice: Voice, initialProject: String?, into: Sta
     // The Herdr app answers on the machine, so a session can open in one of its spaces.
     val appOpen = options?.backends?.firstOrNull { it.backend == "hc" }?.available == true
 
+    // The project's folder on the machine; null when the hub or the runner is too old to say.
+    val home = options?.projects?.firstOrNull { it.projectId == project }
+    val canPlace = options?.projects != null
+    val inWorktree = worktree && canPlace && home?.worktreePrefix != null
+    val worktreeName = WorktreeName.clean(typedName ?: WorktreeName.suggest(prompt))
+    // The space's folders something can start in.
+    val openFolders = into?.folders.orEmpty().filter { it.projectId != null }
+
+    fun pick(id: String) {
+        val p = projects.firstOrNull { it.id == id } ?: return
+        project = p.id
+        agent = p.defaultAgent
+        if (into == null && machine !in p.machines) machine = p.machines.firstOrNull() ?: machine
+        if (openFolders.none { it.path == folder && it.projectId == id }) folder = null
+    }
+
     fun takeDictation() {
         voice.text.trim().takeIf { it.isNotEmpty() }?.let { prompt = it }
         voice.finish()
@@ -111,7 +136,17 @@ fun StartSheet(model: AppModel, voice: Voice, initialProject: String?, into: Sta
             // Only projects with a repo on the space's machine can start there.
             projects = hub.projects().filter { into == null || into.machine in it.machines }
             machines = hub.machines()
-            val p = projects.firstOrNull { it.id == project } ?: projects.firstOrNull()
+            val open = openFolders.firstOrNull { it.projectId == project } ?: openFolders.firstOrNull()
+            val p = when {
+                open != null -> projects.firstOrNull { it.id == open.projectId }.also { folder = open.path }
+                // Nothing open there is in a project, so the owner picks one.
+                !into?.folders.isNullOrEmpty() -> null
+                else -> projects.firstOrNull { it.id == project } ?: projects.firstOrNull()
+            }
+            if (p == null && into != null) {
+                project = ""
+                machine = into.machine
+            }
             p?.let {
                 project = it.id
                 agent = it.defaultAgent
@@ -158,6 +193,11 @@ fun StartSheet(model: AppModel, voice: Voice, initialProject: String?, into: Sta
             state = StartFlow.run(
                 hub, project, prompt, machine.ifEmpty { null }, agent, notify, requestId,
                 backend = if (into != null) "hc" else if (canChoose) backend else null, spaceId = into?.spaceId,
+                place = when {
+                    inWorktree -> StartPlace.Worktree(worktreeName)
+                    canPlace -> folder?.let(StartPlace::Folder) ?: StartPlace.Project
+                    else -> StartPlace.Project
+                },
             )
             // Reconcile an unknown outcome by asking the hub about the request, for up to five minutes.
             var tries = 0
@@ -244,7 +284,7 @@ fun StartSheet(model: AppModel, voice: Voice, initialProject: String?, into: Sta
                             if (hubTooOld || optionsError != null || (options != null && !appOpen)) {
                                 Note(describe("hc", machine, options, hc, optionsError, hubTooOld), Modifier.padding(bottom = 11.dp), palette.warn)
                             } else {
-                                Note("A new tab in this space in the Herdr window on ${into.machine}, on its own branch.", Modifier.padding(bottom = 11.dp))
+                                Note("A new tab in this space in the Herdr window on ${into.machine}.", Modifier.padding(bottom = 11.dp))
                             }
                         }
                     } else listOf("hc", "herdr").forEachIndexed { i, b ->
@@ -258,13 +298,7 @@ fun StartSheet(model: AppModel, voice: Voice, initialProject: String?, into: Sta
                     }
                     Hairline()
                     SectionHead("What runs", top = 16.dp)
-                    Field("Project", project.ifEmpty { "Choose" }, projects.map { it.id to it.id }, "projectPicker") { id ->
-                        projects.firstOrNull { it.id == id }?.let { p ->
-                            project = p.id
-                            agent = p.defaultAgent
-                            if (into == null && machine !in p.machines) machine = p.machines.firstOrNull() ?: machine
-                        }
-                    }
+                    Field("Project", project.ifEmpty { "Choose" }, projects.map { it.id to it.id }, "projectPicker") { pick(it) }
                     // A space is on one machine; a start into it runs there or not at all.
                     val available = into?.let { listOf(it.machine) } ?: projects.firstOrNull { it.id == project }?.machines
                     val status = machines.firstOrNull { it.id == machine }?.status
@@ -274,6 +308,44 @@ fun StartSheet(model: AppModel, voice: Voice, initialProject: String?, into: Sta
                         dot = if (machine.isEmpty()) null else status == "ready",
                     ) { machine = it }
                     Field("Agent", agentName(agent) ?: agent, listOf("claude" to "Claude Code", "codex" to "Codex"), "agentPicker") { agent = it }
+                    if (canPlace) {
+                        if (!inWorktree) {
+                            if (openFolders.isEmpty()) {
+                                home?.let { FieldRow("Folder", it.folder, mono = true) }
+                            } else {
+                                val choices = openFolders.map { it.path } + listOfNotNull(home?.folder)
+                                Field("Folder", folder ?: home?.folder ?: "Choose", choices.distinct().map { it to it }, "folderPicker") { path ->
+                                    val f = openFolders.firstOrNull { it.path == path }
+                                    folder = f?.path
+                                    f?.projectId?.let { pick(it) }
+                                }
+                            }
+                        }
+                        into?.folders.orEmpty().filter { it.projectId == null }.forEach {
+                            Note("${it.path} isn’t in one of the hub’s projects, so nothing can start there.", Modifier.padding(bottom = 11.dp).testTag("folderBlocked"))
+                        }
+                        Hairline()
+                        Row(Modifier.fillMaxWidth().heightIn(min = 50.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("New worktree", Modifier.weight(1f), style = Type.field, color = palette.ink)
+                            Switch(
+                                inWorktree, { worktree = it }, Modifier.testTag("worktreeToggle"), enabled = home?.worktreePrefix != null,
+                                colors = SwitchDefaults.colors(checkedTrackColor = palette.ink, checkedThumbColor = palette.inv, uncheckedTrackColor = palette.fill),
+                            )
+                        }
+                        home?.worktreeProblem?.let { Note(it, Modifier.padding(bottom = 11.dp), palette.warn) }
+                        if (inWorktree) {
+                            BasicTextField(
+                                typedName ?: WorktreeName.suggest(prompt), { typedName = it },
+                                Modifier.fillMaxWidth().padding(vertical = 12.dp).testTag("worktreeName"),
+                                textStyle = Type.mono(14f).copy(color = palette.ink), singleLine = true, cursorBrush = SolidColor(palette.ac),
+                            )
+                            Note(
+                                if (worktreeName.isEmpty()) "Give it a name."
+                                else "${home?.worktreePrefix}$worktreeName, on a new branch $worktreeName from what ${home?.folder} has checked out.",
+                                Modifier.padding(bottom = 11.dp).testTag("worktreePath"),
+                            )
+                        }
+                    }
                     Column {
                         Hairline()
                         Row(Modifier.fillMaxWidth().heightIn(min = 50.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -289,7 +361,8 @@ fun StartSheet(model: AppModel, voice: Voice, initialProject: String?, into: Sta
                 }
                 BigButton(
                     "Start", Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 8.dp).testTag("submitStart"),
-                    enabled = project.isNotEmpty() && prompt.isNotBlank() && !sending && !voice.dictating && (into == null || appOpen), busy = sending,
+                    enabled = project.isNotEmpty() && prompt.isNotBlank() && !sending && !voice.dictating && (into == null || appOpen) &&
+                        (!inWorktree || worktreeName.isNotEmpty()), busy = sending,
                 ) { start() }
             }
             if (voice.dictating) VoiceOverlay(voice)
@@ -306,7 +379,7 @@ private fun describe(b: String, machine: String, options: StartOptions?, o: Back
         return if (b == "hc") "$m’s runner is too old to choose. The session opens where it’s set to." else "Update the runner on $m to choose."
     }
     if (o.available) {
-        return if (b == "hc") "A new space in the Herdr window on $m, on its own branch. The app is open there now."
+        return if (b == "hc") "A new space in the Herdr window on $m. The app is open there now."
         else "Its own Herdr session. Attach to it from any terminal on $m."
     }
     return when (o.reason) {

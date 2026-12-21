@@ -194,6 +194,7 @@ class ManageTest {
         assertEquals(StartState.Started("s1", alreadyRunning = false), state)
         val start = body("start_session")
         assertEquals("sp1" to "hc", start.text("space_id") to start.text("backend"))
+        assertNull(start["folder"] ?: start["worktree"], "no worktree unless asked for")
     }
 
     @Test

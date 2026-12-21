@@ -291,6 +291,7 @@ fun AgentScreen(model: AppModel, voice: Voice, listen: Listen, source: Conversat
                         )
                         Column(Modifier.fillMaxWidth().card(16.dp, palette.sf).border(1.dp, palette.line, androidx.compose.foundation.shape.RoundedCornerShape(16.dp)).padding(horizontal = 14.dp)) {
                             ChangesList(c, open)
+                            if (s?.inPlace == true) Note("Everything changed in this folder since it started, by anyone.", Modifier.padding(top = 8.dp))
                         }
                     }
                     val shipTarget = s?.let(::sessionTarget) ?: (source as? ConversationSource.Agent)?.let { com.digitaltracer.switchboard.api.models.TargetView("agent", it.machine, info?.agentLabel ?: it.name, null, it.name) }
@@ -317,6 +318,7 @@ fun AgentScreen(model: AppModel, voice: Voice, listen: Listen, source: Conversat
                             }
                         }
                         s.branch?.let { FieldRow("Branch", it, mono = true) }
+                        s.folder?.let { FieldRow("Folder", it, mono = true) }
                         Hairline()
                     }
                     // The name a rename changes: a session's label, or an agent's own name without its space.
@@ -369,15 +371,18 @@ fun AgentScreen(model: AppModel, voice: Voice, listen: Listen, source: Conversat
     }
 
     if (lifecycle && s != null) {
+        val inPlace = s.inPlace == true
+        val kept = if (inPlace) "The folder it works in is left as it is."
+        else "The worktree goes only if it is clean and merged. The branch is always kept."
         val delete = Triple<String, String?, () -> Unit>(
             "Delete",
-            if (running) "Also removes its Herdr session. The worktree goes only if it is clean and merged. The branch is always kept."
-            else "Removes its Herdr session. The worktree goes only if it is clean and merged. The branch is always kept.",
+            if (running) "Also removes its Herdr session. $kept"
+            else "Removes its Herdr session. $kept",
         ) { act { model.hub?.let { notice = describe(it.delete(s.id)) } } }
         ChoiceSheet(
             if (running) "Stop or delete ${s.label}?" else "Delete ${s.label}?",
             listOfNotNull(
-                Triple<String, String?, () -> Unit>("Stop", "Ends the agent. The worktree and branch stay.") { act { model.hub?.stop(s.id) } }
+                Triple<String, String?, () -> Unit>("Stop", if (inPlace) "Ends the agent. $kept" else "Ends the agent. The worktree and branch stay.") { act { model.hub?.stop(s.id) } }
                     .takeIf { running },
                 delete,
             ),

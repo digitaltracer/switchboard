@@ -51,6 +51,7 @@ import kotlinx.coroutines.delay
 val AgentSpace.summary: String
     get() {
         if (isEnded) return "Ended ${Ago.long(endedAt)}"
+        if (live.isEmpty()) return "No agents"
         val parts = mutableListOf("${live.size} ${if (live.size == 1) "agent" else "agents"}")
         val needs = live.count { it.needsYou }
         val working = live.count { it.agentStatus == "working" }
@@ -203,6 +204,7 @@ fun SpaceScreen(model: AppModel, voice: Voice, key: AgentSpace.Key) {
             FieldRow("Where", "${if (app) "Herdr app" else "Herdr terminal"} on ${key.machine}", first = true)
             if (app) {
                 FieldRow("Find it under", key.space?.let { "the space “$it”" } ?: "no space")
+                space?.folders?.forEach { FieldRow("Folder", it.path, mono = true) }
             } else {
                 key.space?.let { FieldRow("Workspace", it) }
                 FieldRow("Attach", "") { SelectionContainer { Text("herdr session attach ${key.session}", style = Type.mono(12.5f), color = palette.sub) } }
@@ -228,7 +230,7 @@ fun SpaceScreen(model: AppModel, voice: Voice, key: AgentSpace.Key) {
         }
     }
     if (starting && space != null && id != null) {
-        StartSheet(model, voice, space.project, StartInto(id, space.title, key.machine)) {
+        StartSheet(model, voice, space.project, StartInto(id, space.title, key.machine, space.folders)) {
             starting = false
             model.refreshAgentsSoon()
         }

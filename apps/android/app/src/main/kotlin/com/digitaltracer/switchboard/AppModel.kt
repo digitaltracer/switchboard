@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.digitaltracer.switchboard.api.models.AgentView
 import com.digitaltracer.switchboard.api.models.EndedAgent
+import com.digitaltracer.switchboard.api.models.SpaceView
 import com.digitaltracer.switchboard.api.models.Meta
 import com.digitaltracer.switchboard.api.models.Project
 import com.digitaltracer.switchboard.api.models.Session
@@ -122,6 +123,9 @@ class AppModel(context: Context, val keys: DeviceKeys) {
         private set
     /** Those that ended in the last day. */
     var ended by mutableStateOf<List<EndedAgent>>(emptyList())
+
+    /** The Herdr app's spaces, those with no agent too. */
+    var openSpaces by mutableStateOf<List<SpaceView>>(emptyList())
         private set
 
     /** What agents did while this phone was away, until "Mark all read". */
@@ -373,6 +377,7 @@ class AppModel(context: Context, val keys: DeviceKeys) {
         sessions = emptyList()
         agents = emptyList()
         ended = emptyList()
+        openSpaces = emptyList()
         projects = emptyList()
         machines = emptyList()
         meta = null
@@ -542,6 +547,7 @@ class AppModel(context: Context, val keys: DeviceKeys) {
         runCatching { hub.agents(activity) }.onSuccess {
             agents = it.agents
             ended = it.ended.orEmpty()
+            openSpaces = it.spaces.orEmpty()
             agentsLoaded = true
             if (activity) tileLines = TileLines.of(it)
             settleAwaiting()
@@ -549,7 +555,7 @@ class AppModel(context: Context, val keys: DeviceKeys) {
     }
 
     /** Every space with its agents, the Herdr app's and the Herdr terminal's alike. */
-    fun spaces(machine: String? = null, since: Long?): List<AgentSpace> = AgentSpace.group(sessions, agents, ended, machine, since)
+    fun spaces(machine: String? = null, since: Long?): List<AgentSpace> = AgentSpace.group(sessions, agents, ended, openSpaces, machine, since)
 
     // The session list, long-polled: the hub answers when something newer than our revision exists.
 

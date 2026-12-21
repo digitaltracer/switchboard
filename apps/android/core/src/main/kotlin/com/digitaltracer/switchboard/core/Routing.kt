@@ -94,7 +94,7 @@ object RouteOptions {
     private fun startOption(project: String, machine: String?, action: RouteOption.Action) = RouteOption(
         id = "start:$project",
         title = "New task in $project",
-        detail = listOfNotNull(machine?.let { "On $it" }, "its own branch").joinToString(" · "),
+        detail = machine?.let { "On $it, in the project’s folder" } ?: "In the project’s folder",
         isNew = true,
         action = action,
         verb = "Start a task in $project",
