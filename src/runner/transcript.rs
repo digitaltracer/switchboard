@@ -933,17 +933,18 @@ struct Said {
 fn said(text: &str) -> Option<Said> {
     let text = text.trim();
     let user = |text: String| {
-        Some(Said {
+        (!text.is_empty()).then_some(Said {
             kind: "user",
             text,
             from: None,
         })
     };
-    if text.is_empty() {
-        return None;
-    }
-    if !text.starts_with('<') {
-        return user(text.to_owned());
+    if !text.starts_with('<') || text.starts_with("<pasted_content") {
+        // Claude wraps multiline pastes, sometimes repeating the id on the closing tag.
+        static PASTE: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r#"(?s)<pasted_content(?: id="[a-zA-Z0-9]+")?>\r?\n?(.*?)\r?\n?</pasted_content(?: id="[a-zA-Z0-9]+")?>"#).unwrap()
+        });
+        return user(PASTE.replace_all(text, "$1").trim().to_owned());
     }
     if let Some(m) = PEER.captures(text) {
         let body = m["body"].trim();

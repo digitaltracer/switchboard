@@ -155,6 +155,31 @@ fn a_message_sent_while_claude_works_shows_where_it_was_taken_in() {
 }
 
 #[test]
+fn claude_pastes_survive_the_queue_live_reads_and_reopening() {
+    let paste = "\n\n<pasted_content id=\"a12b\">\nFirst line\n\nSecond line\n</pasted_content id=\"a12b\">\n";
+    let body = "First line\n\nSecond line";
+    let first = user("u", json!(paste));
+    let enqueue = queue_op("enqueue", Some(paste));
+    let (_d, path) = log(&format!("{first}{enqueue}"));
+    assert_eq!(waiting(&path), [("user".into(), Some(body.into()))]);
+    let page = read_page(&path, None, None).unwrap();
+    assert_eq!(texts(&page), [body]);
+    let taken = queued("q", "prompt", json!({"kind":"human"}), json!(paste));
+    let remove = queue_op("remove", Some(paste));
+    std::fs::write(&path, format!("{first}{enqueue}{remove}{taken}")).unwrap();
+    assert!(waiting(&path).is_empty());
+    let next = read_page(&path, Some(page.end), None).unwrap();
+    assert_eq!(texts(&next), [body]);
+    assert_eq!(texts(&read_page(&path, None, None).unwrap()), [body, body]);
+    assert_eq!(
+        said(&format!("Before{paste}After")).unwrap().text,
+        format!("Before\n\n{body}\nAfter")
+    );
+    assert!(said(&format!("<system-reminder>{paste}</system-reminder>")).is_none());
+    assert_eq!(last_line(&path).unwrap().0.line, None);
+}
+
+#[test]
 fn pages_continue_after_and_go_back_before_on_line_boundaries() {
     let text = conversation();
     let (_d, path) = log(&text);

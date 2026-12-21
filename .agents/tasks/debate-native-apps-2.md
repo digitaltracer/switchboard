@@ -442,3 +442,7 @@ Chosen from the design canvas's options A to E, on iOS and Android alike.
 - **Queued.** Claude logs its queue (`queue-operation`: enqueue, dequeue, remove, popAll). The runner plays it per log from where it last stopped, up to the page's end, so a message is either queued or in the conversation, never both. A remove that names no message takes the oldest; across every local log that leaves none of the owner's messages behind. Further back than a window, it starts again from empty, which can only leave some out. Pages that reach the log's end carry `queued`; the apps show it faded under the status line, "Queued", until the next page says otherwise.
 - **Other terminals.** `<hc from="t6t">…</hc>` lines were hidden as Claude's own tags. They're now `peer` items with `from`, the sending terminal's listed agent name, else its terminal name, else its id; another machine's address is never looked up. The apps head them "From …" in an outlined bubble. Older apps show the new kind as a note. Peer messages aren't the agent's last line.
 - Additive in `/app/v1`: `Transcript.queued`, `TranscriptItem.from`, kind `peer`.
+
+## As built (2026-12-21)
+
+- Claude wraps some multiline prompts in `pasted_content`, with the id repeated in the closing tag. The runner strips the wrapper for ordinary, queued and mid-turn prompts.
