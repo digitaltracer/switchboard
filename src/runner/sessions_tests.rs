@@ -171,6 +171,7 @@ fn start_req(agent: Agent) -> StartRequest {
         deny_patterns: vec![],
         backend: None,
         space: None,
+        place: None,
     }
 }
 
@@ -1110,6 +1111,7 @@ async fn a_claude_session_switchboard_started_never_gets_dialog_keys() {
     std::fs::create_dir_all(r.sessions.dir("s1")).unwrap();
     r.sessions
         .save(&RunnerSession {
+            in_place: false,
             session_id: "s1".into(),
             agent: Agent::Claude,
             project_id: "p".into(),
@@ -1835,6 +1837,7 @@ async fn core_tasks_exit_once_the_core_has_been_gone_a_while() {
     std::fs::create_dir_all(r.sessions.dir("s1")).unwrap();
     r.sessions
         .save(&RunnerSession {
+            in_place: false,
             session_id: "s1".into(),
             agent: Agent::Codex,
             project_id: "p".into(),
@@ -2011,6 +2014,7 @@ fn save_core_claude_session(r: &Rig, pane: &str, core_id: &str, identity: &str) 
     std::fs::create_dir_all(r.sessions.dir("s1")).unwrap();
     r.sessions
         .save(&RunnerSession {
+            in_place: false,
             session_id: "s1".into(),
             agent: Agent::Claude,
             project_id: "p".into(),
@@ -2661,4 +2665,250 @@ async fn a_herdr_terminal_session_has_no_tab_to_rename() {
     assert_eq!(v["renamed"], false);
     let e = r.sessions.handle(rename("nope")).await.unwrap_err();
     assert_eq!(e.code, ErrorCode::NotFound);
+}
+
+// Which folder a session works in.
+
+fn run_git(dir: &Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "user.email=t@t", "-c", "user.name=t"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+fn in_folder(repo: &Path, folder: Option<&Path>) -> StartRequest {
+    StartRequest {
+        branch: String::new(),
+        place: Some(Place::Folder {
+            folder: folder.map(|f| f.to_string_lossy().into_owned()),
+        }),
+        ..core_req(Agent::Codex, repo)
+    }
+}
+
+fn in_worktree(repo: &Path, name: &str) -> StartRequest {
+    StartRequest {
+        branch: name.into(),
+        place: Some(Place::Worktree {
+            name: name.into(),
+            location: Default::default(),
+        }),
+        ..core_req(Agent::Codex, repo)
+    }
+}
+
+fn ready_codex(fake: &crate::hc::fake::FakeCore) {
+    fake.queue_screens("t1", vec![fixture("folder-access"), fixture("ready")]);
+    report_idle(fake, "codex");
+}
+
+#[tokio::test]
+async fn a_session_in_an_existing_checkout_makes_nothing_and_removes_nothing() {
+    let (r, fake, repo) = core_start_rig(crate::config::NewSessions::Hc);
+    // Clean and merged, so only the rule about whose folder it is keeps it.
+    let mine = r.dir.path().join("repo-mine");
+    run_git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "mine",
+            &mine.to_string_lossy(),
+        ],
+    );
+    let before = run_git(&repo, &["worktree", "list"]);
+    ready_codex(&fake);
+    let started = r
+        .sessions
+        .start(in_folder(&repo, Some(&mine)))
+        .await
+        .unwrap();
+    assert_eq!(started["worktree_path"], mine.to_string_lossy().as_ref());
+    assert_eq!(started["branch"], Value::Null);
+    assert_eq!(
+        requests_of(&fake, "terminal.run")[0]["cwd"],
+        mine.to_string_lossy().as_ref()
+    );
+    let stopped = r
+        .sessions
+        .handle(Op::Delete {
+            session_id: "s1".into(),
+            herdr_session: Some("hc".into()),
+            repo_path: Some(repo.to_string_lossy().into_owned()),
+            worktree_path: None,
+            branch: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        (&stopped["worktree_removed"], &stopped["kept_because"]),
+        (&json!(false), &Value::Null)
+    );
+    assert!(mine.join("a.txt").exists());
+    assert_eq!(run_git(&repo, &["worktree", "list"]), before);
+    assert_eq!(run_git(&repo, &["branch", "--list", "sb/*"]), "");
+}
+
+#[tokio::test]
+async fn a_start_with_no_folder_works_in_the_projects_own() {
+    let (r, fake, repo) = core_start_rig(crate::config::NewSessions::Hc);
+    ready_codex(&fake);
+    r.sessions.start(in_folder(&repo, None)).await.unwrap();
+    assert_eq!(
+        requests_of(&fake, "terminal.run")[0]["cwd"],
+        repo.to_string_lossy().as_ref()
+    );
+    let v = r
+        .sessions
+        .handle(Op::Stop {
+            session_id: "s1".into(),
+            remove_worktree_if_clean: true,
+        })
+        .await
+        .unwrap();
+    assert_eq!(v["worktree_removed"], false);
+    assert!(repo.join("a.txt").exists());
+}
+
+#[tokio::test]
+async fn a_failed_start_leaves_an_existing_folder_and_clears_its_own_worktree() {
+    let (r, fake, repo) = core_start_rig(crate::config::NewSessions::Hc);
+    let mine = r.dir.path().join("repo-mine");
+    run_git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "mine",
+            &mine.to_string_lossy(),
+        ],
+    );
+    fake.queue_screens("t1", vec!["  a screen nobody has seen\n".into()]);
+    let e = r
+        .sessions
+        .start(in_folder(&repo, Some(&mine)))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::StartupFailed);
+    assert!(mine.join("a.txt").exists());
+
+    fake.queue_screens("t2", vec!["  a screen nobody has seen\n".into()]);
+    let e = r
+        .sessions
+        .start(in_worktree(&repo, "fix-retry"))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::StartupFailed);
+    assert!(!r.dir.path().join("repo-fix-retry").exists());
+    assert_eq!(run_git(&repo, &["branch", "--list", "fix-retry"]), "");
+    assert!(mine.exists());
+}
+
+#[tokio::test]
+async fn a_named_worktree_goes_beside_the_repo_on_a_branch_of_its_name() {
+    let (r, fake, repo) = core_start_rig(crate::config::NewSessions::Hc);
+    ready_codex(&fake);
+    let started = r
+        .sessions
+        .start(in_worktree(&repo, "fix-retry"))
+        .await
+        .unwrap();
+    let wt = r.dir.path().join("repo-fix-retry");
+    assert_eq!(started["branch"], "fix-retry");
+    assert!(wt.join("a.txt").exists());
+    assert_eq!(
+        run_git(&wt, &["branch", "--show-current"]).trim(),
+        "fix-retry"
+    );
+    let v = r
+        .sessions
+        .handle(Op::Stop {
+            session_id: "s1".into(),
+            remove_worktree_if_clean: true,
+        })
+        .await
+        .unwrap();
+    assert_eq!(v["worktree_removed"], true, "{v}");
+}
+
+#[tokio::test]
+async fn a_folder_or_name_that_wont_do_is_refused_before_anything_is_made() {
+    let (r, fake, repo) = core_start_rig(crate::config::NewSessions::Hc);
+    let root = r.dir.path().to_owned();
+    let stranger = root.join("stranger");
+    std::fs::create_dir_all(&stranger).unwrap();
+    // A `.git` file pointing at the repo doesn't make it one of the repo's checkouts.
+    std::fs::write(
+        stranger.join(".git"),
+        format!("gitdir: {}/.git\n", repo.display()),
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("repo-taken")).unwrap();
+    run_git(&repo, &["branch", "busy"]);
+    let cases = [
+        (in_folder(&repo, Some(&stranger)), ErrorCode::BadRequest),
+        (in_folder(&repo, Some(&root)), ErrorCode::BadRequest),
+        (
+            in_folder(&repo, Some(&root.join("gone"))),
+            ErrorCode::NotFound,
+        ),
+        (in_worktree(&repo, "taken"), ErrorCode::BadRequest),
+        (in_worktree(&repo, "busy"), ErrorCode::BadRequest),
+        (in_worktree(&repo, "../out"), ErrorCode::BadRequest),
+    ];
+    for (req, code) in cases {
+        let e = r.sessions.start(req.clone()).await.unwrap_err();
+        assert_eq!(e.code, code, "{:?}: {e:?}", req.place);
+    }
+    assert!(requests_of(&fake, "terminal.run").is_empty());
+    assert_eq!(run_git(&repo, &["worktree", "list"]).lines().count(), 1);
+}
+
+#[tokio::test]
+async fn a_herdr_terminal_session_opens_a_plain_workspace_in_an_existing_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    run_git(&repo, &["init", "-q", "-b", "main"]);
+    let herdr = FakeHerdr::start(
+        dir.path(),
+        json!({"type": "agent_started", "agent": agent_info("idle"), "argv": []}),
+        vec![fixture("folder-access"), fixture("ready")],
+    );
+    herdr.answer(
+        "workspace.create",
+        json!({"type": "workspace_created",
+            "workspace": {"workspace_id": "w2", "label": "p", "agent_status": "unknown"},
+            "tab": {"tab_id": "w2:t1", "workspace_id": "w2"},
+            "root_pane": {"pane_id": "w2:p1", "workspace_id": "w2", "tab_id": "w2:t1",
+                          "agent_status": "unknown", "revision": 0}}),
+    );
+    let r = rig_with(dir, &herdr.socket, "codex-cli 0.163.0");
+    r.sessions.start(in_folder(&repo, None)).await.unwrap();
+    assert_eq!(
+        herdr.call("workspace.create").unwrap()["params"]["cwd"],
+        repo.to_string_lossy().as_ref()
+    );
+    r.sessions
+        .handle(Op::Stop {
+            session_id: "s1".into(),
+            remove_worktree_if_clean: true,
+        })
+        .await
+        .unwrap();
+    let methods = herdr.methods();
+    assert!(methods.contains(&"workspace.close".to_string()));
+    assert!(
+        !methods.iter().any(|m| m.starts_with("worktree.")),
+        "{methods:?}"
+    );
 }

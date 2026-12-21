@@ -1235,6 +1235,7 @@ impl SessionService {
             deny_patterns: project.deny_patterns.clone(),
             backend,
             space: space.map(str::to_owned),
+            place: None,
         };
         match self.runners.call(&machine, op, START_TIMEOUT).await {
             Ok(v) => {

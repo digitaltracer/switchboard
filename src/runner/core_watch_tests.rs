@@ -680,3 +680,58 @@ fn a_message_is_signed_with_its_terminals_agent_else_its_name() {
         "another machine's is never looked up"
     );
 }
+
+#[test]
+fn every_local_space_is_listed_with_the_folders_its_terminals_are_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let at = |p: &str| {
+        std::fs::create_dir_all(home.join(p)).unwrap();
+        home.join(p).to_string_lossy().into_owned()
+    };
+    let (app, notes, stale) = (at("app"), at("notes"), at("stale"));
+    std::fs::create_dir_all(home.join("app/.git")).unwrap();
+    let shell = |address: &str, cwd: &str| {
+        term(json!({ "address": address, "cwd": cwd,
+                     "foreground": { "pid": 9, "name": "zsh", "argv": ["zsh"], "cwd": cwd } }))
+    };
+    let all: BTreeMap<String, Terminal> = [
+        shell("t1", &app),
+        shell("t2", &notes),
+        shell("t3", &app),
+        shell("t4", "/gone/away"),
+    ]
+    .into_iter()
+    .map(|t| (t.address.clone(), t))
+    .collect();
+    let space = |id: &str, name: &str, terminals: &[&str], machine: Value| {
+        let tabs: Vec<Value> = terminals
+            .iter()
+            .map(|t| json!({ "id": format!("tb{t}"), "root": { "content": { "terminal": t } } }))
+            .collect();
+        json!({ "id": id, "name": name, "folder": stale, "machine": machine, "tabs": tabs })
+    };
+    let doc = json!({ "spaces": [
+        space("sp1", "quiet", &["t1", "t2", "t3", "t4"], Value::Null),
+        space("sp2", "empty", &[], Value::Null),
+        space("sp3", "far", &["t1"], json!("vps")),
+    ] });
+    let got = space_infos(&spaces(&doc), &all, std::slice::from_ref(&app), &home);
+    let folder = |path: &str, repo: Option<&String>| SpaceFolder {
+        path: path.into(),
+        repo: repo.cloned(),
+    };
+    let want = [
+        SpaceInfo {
+            space_id: "sp1".into(),
+            name: "quiet".into(),
+            folders: vec![folder("~/app", Some(&app)), folder("~/notes", None)],
+        },
+        SpaceInfo {
+            space_id: "sp2".into(),
+            name: "empty".into(),
+            folders: vec![folder("~/stale", None)],
+        },
+    ];
+    assert_eq!(got, want, "the saved folder only stands in for terminals");
+}

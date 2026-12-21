@@ -35,6 +35,7 @@ fn start_op() -> Op {
         deny_patterns: vec!["git push".into()],
         backend: None,
         space: None,
+        place: None,
     }
 }
 

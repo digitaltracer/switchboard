@@ -13,6 +13,7 @@ pub mod local;
 pub mod logcache;
 pub mod logwatch;
 pub(crate) mod manage;
+pub mod places;
 pub mod sessions;
 pub mod skills;
 pub mod summary;

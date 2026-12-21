@@ -20,15 +20,18 @@ use super::herdrs::{Herdrs, qualified, split_qualified};
 use super::hooks::{DecideError, HookHub};
 use super::logcache::{self, LogCache};
 use super::logwatch::{self, Found, LogWatch};
-use super::{skills, transcript};
+use super::{places, skills, transcript};
 use crate::agents::{claude, codex, hook_command};
 use crate::cli::Agent;
 use crate::herdr::types::{
-    AgentPromptParams, AgentStartParams, AgentStatus, ReadSource, WorktreeCreateParams,
+    AgentPromptParams, AgentStartParams, AgentStatus, ReadSource, WorkspaceCreateParams,
+    WorktreeCreateParams,
 };
 use crate::herdr::{Client, HerdrError};
 use crate::hook::wire::SecretFile;
-use crate::proto::{ErrorCode, Event, Op, OwnedSession, ProtoError, TranscriptPage};
+use crate::proto::{
+    ErrorCode, Event, Op, OwnedSession, Place, ProtoError, SpaceInfo, TranscriptPage,
+};
 pub use core_start::{CoreStarts, LAUNCHER, SESSION_LABEL};
 
 const AGENT_START_TIMEOUT_MS: u64 = 60_000;
@@ -68,6 +71,9 @@ pub struct RunnerSession {
     /// Its terminal's identity there, `core:address:pid:created_ms`.
     #[serde(default)]
     pub terminal_identity: Option<String>,
+    /// `worktree_path` is a folder that was there before the session, which never removes it.
+    #[serde(default)]
+    pub in_place: bool,
 }
 
 /// Tasks saved before `launched` existed were saved only after a complete start.
@@ -524,6 +530,7 @@ impl Sessions {
                 deny_patterns,
                 backend,
                 space,
+                place,
             } => {
                 self.start(StartRequest {
                     session_id,
@@ -535,8 +542,20 @@ impl Sessions {
                     deny_patterns,
                     backend,
                     space,
+                    place,
                 })
                 .await
+            }
+            Op::Spaces { repos } => {
+                Ok(serde_json::to_value(self.spaces(&repos)).expect("serializes"))
+            }
+            Op::Places { repos, location } => {
+                let home = self.home();
+                let all: Vec<_> = repos
+                    .iter()
+                    .map(|r| places::repo_places(r, &location, &home))
+                    .collect();
+                Ok(serde_json::to_value(all).expect("serializes"))
             }
             Op::RenameAgent { agent, name } => self.rename_agent(&agent, &name).await,
             Op::CloseAgent { agent } => self.close_agent(&agent).await,
@@ -1065,6 +1084,7 @@ impl Sessions {
         if let Some(space) = &req.space {
             self.check_space(on_core.as_deref(), space).await?;
         }
+        let (folder, branch) = self.place(&req).await?;
 
         let dir = self.dir(&req.session_id);
         create_private_dir(&dir)
@@ -1119,7 +1139,7 @@ impl Sessions {
             agent: req.agent,
             project_id: req.project_id,
             repo_path: req.repo_path.clone(),
-            branch: req.branch.clone(),
+            branch,
             deny_patterns: req.deny_patterns,
             agent_name: agent_name(&req.session_id),
             workspace_id: None,
@@ -1131,10 +1151,11 @@ impl Sessions {
             launched: false,
             core_id: None,
             terminal_identity: None,
+            in_place: matches!(folder, Folder::Existing(_)),
         };
         if let Some(core) = on_core {
             return self
-                .start_on_core(session, core, args, req.prompt, req.space)
+                .start_on_core(session, core, args, req.prompt, req.space, folder)
                 .await;
         }
         // Each task gets a Herdr session of its own, named after the project.
@@ -1151,25 +1172,37 @@ impl Sessions {
             .map_err(|e| err(ErrorCode::Internal, format!("saving session: {e}")))?;
         let herdr = self.herdr_for(&session);
 
-        let created = match herdr
-            .worktree_create(WorktreeCreateParams {
-                cwd: Some(req.repo_path.to_string_lossy().into_owned()),
-                branch: Some(req.branch.clone()),
-                ..Default::default()
-            })
-            .await
-        {
-            Ok(created) => created,
+        let opened = match &folder {
+            Folder::Existing(path) => herdr
+                .workspace_create(WorkspaceCreateParams {
+                    cwd: Some(path.to_string_lossy().into_owned()),
+                    label: Some(session.project_id.clone()),
+                    ..Default::default()
+                })
+                .await
+                .map(|pane| (pane, path.to_string_lossy().into_owned())),
+            Folder::NewWorktree { path } => herdr
+                .worktree_create(WorktreeCreateParams {
+                    cwd: Some(req.repo_path.to_string_lossy().into_owned()),
+                    branch: Some(session.branch.clone()),
+                    path: path.as_ref().map(|p| p.to_string_lossy().into_owned()),
+                    ..Default::default()
+                })
+                .await
+                .map(|c| (c.root_pane, c.worktree.path)),
+        };
+        let (pane, path) = match opened {
+            Ok(o) => o,
             Err(e) => {
                 let e = herdr_err(e);
                 self.abort(&session, &e).await;
                 return Err(e);
             }
         };
-        session.workspace_id = Some(created.workspace.workspace_id.clone());
-        session.pane_id = Some(created.root_pane.pane_id.clone());
-        session.worktree_path = Some(created.worktree.path.clone());
-        session.start_commit = head_commit(Path::new(&created.worktree.path)).await;
+        session.workspace_id = Some(pane.workspace_id.clone());
+        session.pane_id = Some(pane.pane_id.clone());
+        session.start_commit = head_commit(Path::new(&path)).await;
+        session.worktree_path = Some(path);
         self.save(&session)
             .map_err(|e| err(ErrorCode::Internal, format!("saving session: {e}")))?;
 
@@ -1198,6 +1231,74 @@ impl Sessions {
         }
         self.audit(&session.session_id, "prompt", json!({ "initial": true }));
         Ok(started_json(&session))
+    }
+
+    /// This machine's home folder.
+    fn home(&self) -> PathBuf {
+        match self.core_starts.get() {
+            Some(s) => s.home.clone(),
+            None => std::env::var_os("HOME").map_or_else(|| "/".into(), PathBuf::from),
+        }
+    }
+
+    /// The folder a start works in and its new branch, empty in a folder that exists. Refuses one
+    /// that isn't the project's, and a worktree whose folder or branch is taken.
+    async fn place(&self, req: &StartRequest) -> Result<(Folder, String), ProtoError> {
+        let bad = |m: String| err(ErrorCode::BadRequest, m);
+        let home = self.home();
+        match &req.place {
+            None => Ok((Folder::NewWorktree { path: None }, req.branch.clone())),
+            Some(Place::Folder { folder: None }) => {
+                if !req.repo_path.is_dir() {
+                    return Err(bad("the project's folder isn't on this machine".into()));
+                }
+                Ok((Folder::Existing(req.repo_path.clone()), String::new()))
+            }
+            Some(Place::Folder { folder: Some(f) }) => {
+                let path = places::expand(f, &home);
+                if !path.is_absolute() || !path.is_dir() {
+                    return Err(err(ErrorCode::NotFound, format!("{f} is no longer there")));
+                }
+                let top = places::checkout(&path, &home).unwrap_or_else(|| path.clone());
+                // Git's own list, since anyone can write a `.git` file.
+                let ours = registered_worktree(&req.repo_path, &top)
+                    .await
+                    .map_err(|e| err(ErrorCode::Internal, e))?;
+                if !ours {
+                    return Err(bad(format!("{f} isn't a checkout of {}", req.project_id)));
+                }
+                Ok((Folder::Existing(path), String::new()))
+            }
+            Some(Place::Worktree { name, location }) => {
+                places::check_name(name).map_err(bad)?;
+                let prefix =
+                    places::worktree_prefix(&req.repo_path, location, &home).map_err(bad)?;
+                let path = PathBuf::from(format!("{prefix}{name}"));
+                if path.symlink_metadata().is_ok() {
+                    return Err(bad(format!(
+                        "{} already exists; choose another name",
+                        places::tilde(&path, &home)
+                    )));
+                }
+                let known = git(
+                    &req.repo_path,
+                    &[
+                        "show-ref",
+                        "--verify",
+                        "--quiet",
+                        &format!("refs/heads/{name}"),
+                    ],
+                )
+                .await
+                .map_err(|e| err(ErrorCode::Internal, e))?;
+                if known.status.success() {
+                    return Err(bad(format!(
+                        "a branch called {name} already exists; choose another name"
+                    )));
+                }
+                Ok((Folder::NewWorktree { path: Some(path) }, name.clone()))
+            }
+        }
     }
 
     /// Starts the agent and returns only once it is safe to send the task prompt.
@@ -1306,11 +1407,13 @@ impl Sessions {
         }
     }
 
-    /// Closes the workspace of a failed start; the worktree and branch are kept.
+    /// Closes what a failed start opened. Its new worktree and branch go only if nothing was
+    /// done in them, so the same name can be tried again.
     async fn abort(&self, s: &RunnerSession, e: &ProtoError) {
         self.hooks.unregister(&s.session_id);
+        let mut ended = true;
         if core_start::is_core(s) {
-            self.end_core_terminal(s).await;
+            ended = self.end_core_terminal(s).await;
         } else if let Some(ws) = &s.workspace_id
             && let Err(close) = self.herdr_for(s).workspace_close(ws).await
         {
@@ -1321,6 +1424,17 @@ impl Sessions {
             && let Err(stop) = self.herdrs.stop(name).await
         {
             tracing::warn!(error = %stop, "stopping the Herdr session of a failed start");
+            ended = false;
+        }
+        if let Some(path) = &s.worktree_path
+            && ended
+            && !s.in_place
+            && remove_stopped_worktree(&s.repo_path, Path::new(path), &s.branch)
+                .await
+                .0
+        {
+            // `-d` refuses a branch with commits of its own.
+            let _ = git(&s.repo_path, &["branch", "-d", "--", &s.branch]).await;
         }
         self.audit(
             &s.session_id,
@@ -1407,7 +1521,7 @@ impl Sessions {
         if core_start::is_core(&s) {
             (removed, kept_because) = self.stop_core(&s, remove_if_clean).await;
         } else if let (Some(ws), Some(path)) = (&s.workspace_id, &s.worktree_path) {
-            if remove_if_clean {
+            if remove_if_clean && !s.in_place {
                 match worktree_clean_and_merged(Path::new(path), &s.repo_path, &s.branch).await {
                     // A failed removal keeps the worktree; the stop itself still completes.
                     Ok(()) => match herdr.worktree_remove(ws).await {
@@ -1437,7 +1551,9 @@ impl Sessions {
         self.emit(Event::SessionExited {
             session_id: session_id.to_owned(),
         });
-        Ok(json!({ "worktree_removed": removed, "kept_because": kept_because, "branch": s.branch }))
+        Ok(
+            json!({ "worktree_removed": removed, "kept_because": kept_because, "branch": branch_of(&s) }),
+        )
     }
 
     /// Stops the session if it's still here, removes its worktree only if clean and merged, then
@@ -1554,12 +1670,28 @@ pub struct StartRequest {
     pub backend: Option<crate::proto::StartBackend>,
     /// The Herdr app space its tab opens in, instead of a new space.
     pub space: Option<String>,
+    /// None is a hub from before places: a worktree of `branch` in Herdr's folder.
+    pub place: Option<Place>,
+}
+
+/// The folder a start works in, checked before anything is created.
+enum Folder {
+    Existing(PathBuf),
+    /// At `path`, or where the backend keeps its own.
+    NewWorktree {
+        path: Option<PathBuf>,
+    },
+}
+
+/// The branch the session made; none in a folder that was already there.
+fn branch_of(s: &RunnerSession) -> Option<&str> {
+    (!s.in_place).then_some(s.branch.as_str())
 }
 
 fn started_json(s: &RunnerSession) -> Value {
     json!({
         "session_id": s.session_id,
-        "branch": s.branch,
+        "branch": branch_of(s),
         "worktree_path": s.worktree_path,
         "workspace_id": s.workspace_id,
         "pane_id": s.pane_id,
@@ -1615,23 +1747,15 @@ async fn remove_stopped_worktree(repo: &Path, path: &Path, branch: &str) -> (boo
     if target == canon(repo) {
         return (false, Some("it is the repository's main checkout".into()));
     }
-    let listed = match git(repo, &["worktree", "list", "--porcelain"]).await {
-        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).into_owned(),
-        Ok(o) => {
-            let why = String::from_utf8_lossy(&o.stderr).trim().to_owned();
-            return (false, Some(format!("git worktree list: {why}")));
+    match registered_worktree(repo, &target).await {
+        Ok(true) => {}
+        Ok(false) => {
+            return (
+                false,
+                Some("it is not a worktree of the project's repository".into()),
+            );
         }
-        Err(e) => return (false, Some(e)),
-    };
-    let registered = listed
-        .lines()
-        .filter_map(|l| l.strip_prefix("worktree "))
-        .any(|w| canon(Path::new(w)) == target);
-    if !registered {
-        return (
-            false,
-            Some("it is not a worktree of the project's repository".into()),
-        );
+        Err(why) => return (false, Some(why)),
     }
     if let Err(why) = worktree_clean_and_merged(path, repo, branch).await {
         return (false, Some(why));
@@ -1644,6 +1768,21 @@ async fn remove_stopped_worktree(repo: &Path, path: &Path, branch: &str) -> (boo
         }
         Err(e) => (false, Some(format!("removing it failed: {e}"))),
     }
+}
+
+/// Whether git lists `path` as a checkout of `repo`, the main one included.
+async fn registered_worktree(repo: &Path, path: &Path) -> Result<bool, String> {
+    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_owned());
+    let out = git(repo, &["worktree", "list", "--porcelain"]).await?;
+    if !out.status.success() {
+        let why = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+        return Err(format!("git worktree list: {why}"));
+    }
+    let target = canon(path);
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| l.strip_prefix("worktree "))
+        .any(|w| canon(Path::new(w)) == target))
 }
 
 /// Files changed since `base`, committed or not, with line counts; new untracked files have none.

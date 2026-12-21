@@ -361,6 +361,7 @@ async fn a_claude_session_starts_runs_and_stops_on_core() {
                 deny_patterns: vec![],
                 backend: None,
                 space: None,
+                place: None,
             })
             .await
             .unwrap();
@@ -789,6 +790,7 @@ async fn a_codex_session_starts_on_core_and_its_denied_command_never_runs() {
                 deny_patterns: vec![],
                 backend: None,
                 space: None,
+                place: None,
             })
             .await
             .unwrap();

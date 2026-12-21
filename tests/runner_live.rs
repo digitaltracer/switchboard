@@ -254,6 +254,7 @@ async fn codex_body(
             deny_patterns: vec![],
             backend: None,
             space: None,
+            place: None,
         })
         .await
         .unwrap();
@@ -341,6 +342,7 @@ async fn claude_liveness_allow_and_fail_closed_on_killed_helper() {
             deny_patterns: vec![],
             backend: None,
             space: None,
+            place: None,
         })
         .await;
     let outcome = std::panic::AssertUnwindSafe(async {

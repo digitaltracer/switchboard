@@ -1,5 +1,5 @@
-//! Sessions started in herdr-core, behind the Herdr app: a git worktree where the app keeps its
-//! own, and a terminal the app adopts as a new space and tab. Hooks, gates and the first prompt
+//! Sessions started in herdr-core, behind the Herdr app: a folder that exists or a new git
+//! worktree, and a terminal the app adopts as a tab, in a new space or one the owner has. Hooks, gates and the first prompt
 //! are the same as in Herdr.
 
 use std::collections::BTreeMap;
@@ -156,6 +156,13 @@ impl Sessions {
         Ok(())
     }
 
+    /// The app's spaces on this machine, those with no agent too, and where their terminals are.
+    pub(super) fn spaces(&self, repos: &[String]) -> Vec<SpaceInfo> {
+        self.core()
+            .map(|core| core.spaces(repos, &self.home()))
+            .unwrap_or_default()
+    }
+
     fn agent_bin(&self, agent: Agent) -> Result<PathBuf, ProtoError> {
         let starts = self.core_starts.get();
         let name = agent.as_str();
@@ -180,6 +187,7 @@ impl Sessions {
         mut args: Vec<String>,
         prompt: String,
         into: Option<String>,
+        folder: Folder,
     ) -> Result<Value, ProtoError> {
         let client = core.client();
         let core_id = match client.hello().await {
@@ -202,7 +210,11 @@ impl Sessions {
                 return Err(e);
             }
         };
-        let worktree = match self.add_worktree(&session).await {
+        let made = match folder {
+            Folder::Existing(path) => Ok(path),
+            Folder::NewWorktree { path } => self.add_worktree(&session, path).await,
+        };
+        let worktree = match made {
             Ok(w) => w,
             Err(e) => {
                 self.abort(&session, &e).await;
@@ -295,19 +307,28 @@ impl Sessions {
         Ok(started_json(&session))
     }
 
-    /// `git worktree add -b <branch>` under the app's worktree folder, as the app makes its own.
-    async fn add_worktree(&self, s: &RunnerSession) -> Result<PathBuf, ProtoError> {
-        let root = self
-            .core_starts
-            .get()
-            .map(|c| c.worktrees.clone())
-            .ok_or_else(|| err(ErrorCode::Internal, "no worktree folder"))?;
-        let repo = s
-            .repo_path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "repo".into());
-        let path = root.join(repo).join(s.branch.replace('/', "-"));
+    /// `git worktree add -b <branch>` at `path`, else in the app's own worktree folder.
+    async fn add_worktree(
+        &self,
+        s: &RunnerSession,
+        path: Option<PathBuf>,
+    ) -> Result<PathBuf, ProtoError> {
+        let path = match path {
+            Some(p) => p,
+            None => {
+                let root = self
+                    .core_starts
+                    .get()
+                    .map(|c| c.worktrees.clone())
+                    .ok_or_else(|| err(ErrorCode::Internal, "no worktree folder"))?;
+                let repo = s
+                    .repo_path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "repo".into());
+                root.join(repo).join(s.branch.replace('/', "-"))
+            }
+        };
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|e| err(ErrorCode::Internal, format!("worktree folder: {e}")))?;
@@ -427,7 +448,7 @@ impl Sessions {
         remove_if_clean: bool,
     ) -> (bool, Option<String>) {
         let ended = self.end_core_terminal(s).await;
-        match (&s.worktree_path, remove_if_clean) {
+        match (&s.worktree_path, remove_if_clean && !s.in_place) {
             (Some(_), true) if !ended => {
                 (false, Some("the agent's terminal couldn't be ended".into()))
             }

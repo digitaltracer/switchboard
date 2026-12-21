@@ -27,6 +27,71 @@ pub const CAP_START_BACKEND: &str = "start_backend";
 pub const CAP_MANAGE: &str = "manage";
 /// A runner that lists `can_close` and answers `Op::CloseAgent`.
 pub const CAP_CLOSE: &str = "close";
+/// A runner that takes `place` on `Op::StartSession` and answers `Op::Spaces` and `Op::Places`.
+pub const CAP_PLACE: &str = "place";
+
+/// Which folder a new session works in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Place {
+    /// Straight in a checkout of the project's repo that already exists: `folder`, else the
+    /// project's own. It is never removed.
+    Folder {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        folder: Option<String>,
+    },
+    /// In a new worktree; `name` is its branch and ends its folder's name.
+    Worktree {
+        name: String,
+        location: WorktreeLocation,
+    },
+}
+
+/// Where new worktrees go.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WorktreeLocation {
+    /// `<repo>-<name>` beside the project.
+    #[default]
+    Sibling,
+    /// `~/.herdr/worktrees/<repo>/<name>`.
+    Herdr,
+    /// `<repo>-<name>` in a folder the owner gave, absolute or from `~/`.
+    Folder { path: String },
+}
+
+/// A Herdr app space on this machine, with or without agents.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpaceInfo {
+    pub space_id: String,
+    /// As an agent's `space` gives it. Untrusted text.
+    pub name: String,
+    /// Where its terminals are, in tab order.
+    pub folders: Vec<SpaceFolder>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpaceFolder {
+    /// The git checkout, else the folder itself; `~/` for the home folder.
+    pub path: String,
+    /// Which of the asked repos it is a checkout of; none for any other folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
+}
+
+/// Where one repo's sessions would work.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoPlaces {
+    pub repo: String,
+    /// The repo's own folder; `~/` for the home folder.
+    pub folder: String,
+    /// A new worktree's folder is this followed by its name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_prefix: Option<String>,
+    /// Why no worktree can be made there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+}
 
 /// Where one session starts: a Herdr TUI session of its own, or the Herdr app (herdr-core).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -135,6 +200,10 @@ pub enum Op {
         /// sent to runners advertising `CAP_MANAGE`, and only for the Herdr app.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         space: Option<String>,
+        /// Which folder it works in; only sent to runners advertising `CAP_PLACE`. None is a hub
+        /// from before it: a new worktree of `branch` in Herdr's folder.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        place: Option<Place>,
     },
     Prompt {
         session_id: String,
@@ -192,6 +261,16 @@ pub enum Op {
     /// Where a new session would start, as `StartOptions`; only for runners advertising
     /// `CAP_START_BACKEND`. Read-only.
     StartOptions,
+    /// The Herdr app's spaces, as `SpaceInfo`s, with which of `repos` each folder belongs to.
+    /// `CAP_PLACE`. Read-only.
+    Spaces {
+        repos: Vec<String>,
+    },
+    /// Where sessions of each repo would work, as `RepoPlaces`. `CAP_PLACE`. Read-only.
+    Places {
+        repos: Vec<String>,
+        location: WorktreeLocation,
+    },
     /// Reads any named agent; `visible` is the current screen, which shows a dialog. `ansi` adds
     /// that screen with its colours; older runners leave it out.
     ReadAgent {
@@ -286,6 +365,8 @@ impl Op {
                 | Op::Agents
                 | Op::Activity
                 | Op::StartOptions
+                | Op::Spaces { .. }
+                | Op::Places { .. }
                 | Op::ReadAgent { .. }
                 | Op::Changes { .. }
                 | Op::Diff { .. }

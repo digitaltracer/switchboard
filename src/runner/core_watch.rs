@@ -10,11 +10,13 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 use super::backend::Facts;
+use super::places;
 use crate::agents::codex::screen::{Screen, classify};
 use crate::hc::events::{Change, Item};
 use crate::hc::types::{LAYOUT_DOC, SpaceView, TabView, Terminal, spaces};
 use crate::hc::{self, Client};
 use crate::herdr::types::AgentStatus;
+use crate::proto::{SpaceFolder, SpaceInfo};
 
 /// The server name core agents go by: `hc/<agent>`.
 pub const SERVER: &str = "hc";
@@ -128,6 +130,18 @@ impl Core {
     /// The layout's spaces as the mirror last read them.
     pub fn layout(&self) -> Vec<SpaceView> {
         self.inner.lock().unwrap().spaces.clone()
+    }
+
+    /// The spaces with where their terminals are; none while the mirror isn't synced.
+    pub fn spaces(&self, repos: &[String], home: &Path) -> Vec<SpaceInfo> {
+        let (spaces, terminals) = {
+            let st = self.inner.lock().unwrap();
+            if st.core_id.is_none() || !st.synced {
+                return Vec::new();
+            }
+            (st.spaces.clone(), st.terminals.clone())
+        };
+        space_infos(&spaces, &terminals, repos, home)
     }
 
     pub fn install(&self, seq: u64, terminals: Vec<Terminal>) {
@@ -382,15 +396,55 @@ fn space_name(spaces: &[SpaceView], id: &str, all: &BTreeMap<String, Terminal>) 
                 .iter()
                 .flat_map(|tab| &tab.terminals)
                 .find_map(|address| all.get(address))?;
-            let cwd = first
-                .foreground
-                .as_ref()
-                .map(|f| f.cwd.as_str())
-                .filter(|c| !c.is_empty())
-                .unwrap_or(&first.cwd);
-            base(cwd)
+            base(cwd_of(first)?)
         })
         .or_else(|| s.folder.as_deref().and_then(base))
+}
+
+/// Where a terminal is now: its foreground program's folder, else the one it started in.
+fn cwd_of(t: &Terminal) -> Option<&str> {
+    let fg = t.foreground.as_ref().map(|f| f.cwd.as_str());
+    fg.filter(|c| !c.is_empty())
+        .or(Some(t.cwd.as_str()).filter(|c| !c.is_empty()))
+}
+
+/// This machine's spaces, in the app's order, each folder once. The saved folder counts only for
+/// a space with no terminal left, since it goes stale.
+pub fn space_infos(
+    spaces: &[SpaceView],
+    all: &BTreeMap<String, Terminal>,
+    repos: &[String],
+    home: &Path,
+) -> Vec<SpaceInfo> {
+    spaces
+        .iter()
+        .filter(|s| s.machine.is_none() && !s.id.contains('/'))
+        .filter_map(|s| {
+            let terminals: Vec<&Terminal> = s
+                .tabs
+                .iter()
+                .flat_map(|tab| &tab.terminals)
+                .filter_map(|a| all.get(a))
+                .collect();
+            let cwds: Vec<&str> = match terminals.is_empty() {
+                true => s.folder.as_deref().into_iter().collect(),
+                false => terminals.into_iter().filter_map(cwd_of).collect(),
+            };
+            let mut folders: Vec<SpaceFolder> = Vec::new();
+            for cwd in cwds {
+                if let Some(f) = places::space_folder(Path::new(cwd), repos, home)
+                    && !folders.iter().any(|g| g.path == f.path)
+                {
+                    folders.push(f);
+                }
+            }
+            Some(SpaceInfo {
+                space_id: s.id.clone(),
+                name: space_name(spaces, &s.id, all)?,
+                folders,
+            })
+        })
+        .collect()
 }
 
 /// The id of the space a terminal shows in: its own, else its parent's, else none.
@@ -468,10 +522,7 @@ pub fn listing<'a>(
                 name: Some(display),
                 kind: Some(kind),
                 status,
-                cwd: fg
-                    .map(|f| f.cwd.clone())
-                    .filter(|c| !c.is_empty())
-                    .or_else(|| Some(t.cwd.clone()).filter(|c| !c.is_empty())),
+                cwd: cwd_of(t).map(str::to_owned),
                 title: Some(t.title.clone()).filter(|s| !s.is_empty()),
                 space: Some(
                     space
