@@ -56,6 +56,16 @@ private func ended(_ name: String, at: Int64, space: String? = nil) throws -> Sc
     #expect(groups[0].spaces[1].live.map(\.nameInSpace) == ["Fix the import"])
 }
 
+@Test func aReceiptUsesTheSpaceLabelAndKeepsTheRoutingAddress() throws {
+    let live = try agent("hc/t15v", status: "working", space: "pipeline")
+    let spaces = AgentSpace.group(sessions: [], agents: [live], ended: [], since: nil)
+    let original = Schemas.TargetView.agent(machine: "mac", name: live.name)
+    let labeled = spaces.labeled(original)
+    #expect(labeled.label == "pipeline › t15v")
+    #expect(labeled.ref == original.ref)
+    #expect(spaces.labeled(.agent(machine: "vps", name: live.name)).label == "t15v")
+}
+
 @Test func agentsGroupBySessionWithEndedOnesLast() throws {
     let groups = HerdrSession.group(
         sessions: [try task("9f3c", herdr: "kraft-9f3c"), try task("0000", herdr: "kraft-0000", lifecycle: "exited", updated: 500)],

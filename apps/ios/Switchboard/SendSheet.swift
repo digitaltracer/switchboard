@@ -20,7 +20,8 @@ struct SendSheet: View {
     @State private var skills: [String: [Schemas.Skill]] = [:]
     @State private var skillsError: String?
 
-    private var current: Schemas.TargetView? { voice.context ?? model.current }
+    private var current: Schemas.TargetView? { (voice.context ?? model.current).map(spaces.labeled) }
+    private var spaces: [AgentSpace] { model.spaces(since: HerdrSession.startOfToday()) }
     private var shown: RouteOptions.Result { newProject.map { routes.withNewTask(in: $0) } ?? routes }
     private var chosen: RouteOption? { shown.options.first { $0.id == (picked ?? shown.suggested) } }
     private var unoffered: [String] { shown.projectsWithoutNewTask(model.projects.map(\.id)) }
@@ -220,12 +221,27 @@ struct SendSheet: View {
         do {
             let p = try await hub.preview(text, current: current)
             guard !Task.isCancelled else { return }
-            preview = p
-            routes = RouteOptions.build(preview: p, sessions: model.sessions, context: voice.context)
+            show(p)
             if let picked, !shown.options.contains(where: { $0.id == picked }) { self.picked = nil }
         } catch {
             if !Task.isCancelled { note = error.localizedDescription }
         }
+    }
+
+    private func show(_ response: Schemas.MessagePreview) {
+        var p = response
+        let spaces = spaces
+        if let target = p.target {
+            let labeled = spaces.labeled(target)
+            p.target = labeled
+            if p.outcome == "send" { p.message = "Sends to \(labeled.label)." }
+            if p.outcome == "select" { p.message = "Makes \(labeled.label) the default destination." }
+        }
+        for index in p.options.indices {
+            p.options[index].target = p.options[index].target.map(spaces.labeled)
+        }
+        preview = p
+        routes = RouteOptions.build(preview: p, sessions: model.sessions, context: voice.context.map(spaces.labeled))
     }
 
     private func send() async {
@@ -245,17 +261,18 @@ struct SendSheet: View {
             }
             note = r.message
             switch r.outcome {
-            case "started", "sent", "selected":
-                // Only `use <x>` makes a default; a send doesn't, so the home screen asks again.
-                if r.outcome == "selected" { model.current = r.current }
+            case "selected":
+                model.current = r.current
+                if let target = r.current { model.banner = "Default destination set to \(spaces.labeled(target).label)." }
+                voice.finish()
+            case "started", "sent":
                 model.record(sent: text, to: r.current, started: r.outcome == "started")
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
                 voice.finish()
             case "choose_project", "choose_target":
                 // The hub still couldn't tell; its options are the destinations now.
                 let asked = Schemas.MessagePreview(outcome: r.outcome, message: r.message, options: r.options)
-                preview = asked
-                routes = RouteOptions.build(preview: asked, sessions: model.sessions, context: voice.context)
+                show(asked)
                 picked = nil
             default:
                 break

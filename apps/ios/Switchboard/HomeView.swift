@@ -266,7 +266,7 @@ struct HomeView: View {
             AwayCard(activity: away).padding(.bottom, 14)
         }
         if let sent = model.lastSent, Date().timeIntervalSince(sent.at) < 600 {
-            SentRow(sent: sent) { open($0) }
+            SentRow(sent: sent, target: sent.target.map(spaces.labeled)) { open($0) }
         }
         if let first = approvals.first {
             ApprovalCard(approval: first.approval, session: first.session, open: { path.append(first.session.id) }) {}
@@ -459,13 +459,16 @@ private struct Item: Identifiable {
 /// The last thing sent or started from Home, shown for ten minutes.
 private struct SentRow: View {
     let sent: AppModel.Sent
+    let target: Schemas.TargetView?
     let open: (Schemas.TargetView) -> Void
 
     var body: some View {
-        Button { if let t = sent.target { open(t) } } label: {
-            Row(title: sent.started ? "Started \(sent.target?.label ?? "a session")" : "Sent to \(sent.target?.label ?? "the hub")",
+        Button { if let target { open(target) } } label: {
+            Row(title: sent.started ? "Started \(target?.label ?? "a session")" : "Sent to \(target?.label ?? "the hub")",
                 subtitle: "“\(sent.text)”", first: true) {
-                StatusGlyph(glyph: .done)
+                Image(systemName: sent.started ? "plus.circle" : "paperplane")
+                    .foregroundStyle(Ink.sub)
+                    .accessibilityHidden(true)
             } trailing: {
                 Text(Ago.short(Int64(sent.at.timeIntervalSince1970 * 1000))).font(Face.meta).foregroundStyle(Ink.mut)
             }

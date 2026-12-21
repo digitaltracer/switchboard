@@ -81,6 +81,27 @@ public struct AgentSpace: Identifiable, Hashable, Sendable {
 }
 
 extension Array where Element == AgentSpace {
+    /// Use the list's label without changing the address the hub routes to.
+    public func labeled(_ target: Schemas.TargetView) -> Schemas.TargetView {
+        var result = target
+        for space in self where space.key.machine == target.machineId {
+            if let agent = space.live.first(where: {
+                switch $0 {
+                case .task(let s): target.sessionId == s.id
+                case .live(let a): target.sessionId == nil && target.agent == a.name
+                case .ended: false
+                }
+            }) {
+                result.label = space.label(agent)
+                return result
+            }
+        }
+        if target.sessionId == nil, target.label.hasPrefix("hc/"), target.label == target.agent {
+            result.label = String(target.label.dropFirst(3))
+        }
+        return result
+    }
+
     /// The space holding the agent `match` picks out.
     public func first(holding match: (HerdrSession.Agent) -> Bool) -> AgentSpace? {
         first { $0.agents.contains(where: match) }

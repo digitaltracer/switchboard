@@ -269,6 +269,7 @@ final class SwitchboardUITests: XCTestCase {
         snapshot(app, "agent-name-fixed")
         goHome(app)
         app.buttons["Now"].tap()
+        XCTAssertTrue(app.buttons["sentCard"].label.contains("Sent to web › docs"), app.buttons["sentCard"].label)
 
         if env["SB_EXPECT_PROJECT"] != nil { try cloudVoice(app) }
 
