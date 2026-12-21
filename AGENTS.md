@@ -34,7 +34,7 @@ Each of these has tests. Keep them passing, and add tests when you touch the are
   - **Residual risk, accepted by the owner:** input at the agent's own terminal within milliseconds of the final Enter can make it answer the next dialog.
 - **Approve rights and signatures.** Approvals go through the session service's decide, which checks the caller's approve right. App approvals need a valid device signature. Deny never needs one, and nor does a pick that only moves to the next question of a group; the choice that submits the group does.
 - **The relay** forwards ciphertext and routing ids only. Only the app API is reachable through it, never the runner endpoint. Push text is generic, with ids only, and never names a project, tool, command or output.
-- **Worktrees.** Never force-remove one. Only clean and merged worktrees may be removed.
+- **Worktrees.** Make one only when the owner asks. Never force-remove one. Only clean and merged worktrees that Switchboard made may be removed; a session's `in_place` marks a folder that was there before it, which nothing removes.
 - **Projects.** Only allowlisted projects. Never reroute a session to another machine. On herdr-core, only this machine's terminals: an address with `/` is never listed or targeted.
 - **Secrets.** Hub, relay and runner secrets (runner tokens, APNs keys, the FCM service-account key, relay keys, the WhatsApp store) live outside any git working tree, with mode 0600. The code refuses paths inside a repo. Don't weaken that.
 - **The app API contract.** Additive changes only within `/app/v1`. After changing app API types, regenerate `api/openapi.json` with `switchboard admin openapi`. A test fails on drift.
@@ -81,6 +81,8 @@ Each test file's header says what it needs.
   - `relay_link.rs` is the link to the relay.
   - `live.rs` keeps each phone's lock-screen card current; `src/live.rs` builds the board and
     seals it to the device's live key, so pushes carry only ciphertext.
+  - `places.rs` (under `service.rs`) is the worktree setting, each project's folders and the Herdr
+    app's spaces.
   - `away.rs` (under `service.rs`) is "while you were away": recorded agent events, and the
     opt-in summary.
 - **herdr-core client:** `src/hc/`: socket discovery, a `hello` per connection, typed calls, the event stream and compare-and-set layout renames. It only dials.
@@ -90,7 +92,7 @@ Each test file's header says what it needs.
   - `backend.rs` is the runner's own view of an agent server (a Herdr session or herdr-core), so callers don't read either one's types.
   - `core_watch.rs` mirrors herdr-core and lists its agents as `hc/<name>`; `core_sessions.rs` starts sessions there (`new_sessions` in the runner config), in a new space or one the owner names.
   - `manage.rs` renames an agent, a space or a session's tab when the owner asks from the phone: one API call, or one compare-and-set write of a `name` in the app's layout. It also closes an agent Switchboard didn't start in the Herdr app (`terminal.kill`, then `terminal.rm`), leaving worktrees alone. It sends no keys.
-  - `sessions.rs` covers worktrees and the agent lifecycle.
+  - `sessions.rs` covers the folder a session works in and the agent lifecycle. `places.rs` has the rules for folders and where new worktrees go.
   - `hooks.rs` is the hook endpoint.
   - `codex.rs` and `dialogs.rs` are the only key paths: Codex's own startup and deny keys, and the owner's chosen option on a recognised dialog.
   - `diff.rs` is the read-only diff of a session's changed file; `summary.rs` runs the

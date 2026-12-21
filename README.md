@@ -6,7 +6,7 @@ Your code, sessions and secrets stay on your machine. The only shared piece is a
 
 ## What it does
 
-- **Start work from anywhere.** Just write a message. One that names a project ("in kraft, fix the flaky test") starts a new task: Switchboard creates a git worktree and a Herdr session, and starts Claude Code or Codex in it. `use <session or agent>: …` sends to something already running, and a message that names nothing goes to whatever you last wrote to. If it can't tell, it asks. The app and WhatsApp route messages the same way.
+- **Start work from anywhere.** Just write a message. One that names a project ("in kraft, fix the flaky test") starts a new task: Switchboard starts Claude Code or Codex in the project's own folder. From the app you can start in any Herdr app space, in one of the folders open there, or ask for a new git worktree. `use <session or agent>: …` sends to something already running, and a message that names nothing goes to whatever you last wrote to. If it can't tell, it asks. The app and WhatsApp route messages the same way.
 - **See what's running.** Lists every agent in every Herdr session on the machine, including ones you started yourself, with status and recent output.
 - **Approve from your phone.** Claude runs in its auto mode: routine work runs on its own, and Claude's safety check refuses risky actions and explains why. What still needs you, such as a question or a plan, reaches your phone. Approve with Face ID, or deny. Anything left unanswered is denied. A burst of requests from one session sends one notification at a time.
 - **Several ways in, one engine:**
@@ -47,6 +47,7 @@ Your code, sessions and secrets stay on your machine. The only shared piece is a
 | MCP and OAuth for bots | Planned |
 | Changed files per session in the app | Built |
 | Rename a space or an agent from the app; start a session inside an existing Herdr app space | Built; starting into an existing space not yet seen with the real Herdr app |
+| Start in any Herdr app space, with or without agents in it, in a folder open there or a new worktree; Settings chooses where worktrees go | Built; not yet seen with the real Herdr app |
 | Close one of your own Herdr app agents from the app (its pane closes; worktree and branch stay) | Built; not yet seen with the real Herdr app |
 | Live screen and full diff view in the app | Planned |
 | Answering an agent's questions | Planned |
@@ -97,7 +98,7 @@ The iOS app builds with plain `xcodebuild`. See `apps/ios/README.md`.
 - **App approvals are signed.** They need a signature from a device key protected by Face ID or a passcode. Each front door's right to approve can be turned off in `hub.toml`.
 - **Secrets are masked.** That covers everything that leaves the machine: approvals, terminal output, notifications and WhatsApp messages. Raw tool input is never stored.
 - **No keystrokes into agents,** except one narrow, deny-only fallback for Codex.
-- **Worktrees with uncommitted or unmerged work are never deleted.**
+- **Worktrees with uncommitted or unmerged work are never deleted,** and nor is any folder Switchboard didn't make.
 - **Only allowlisted repositories** can be used.
 - **The relay** sees ciphertext and routing ids only, and runs no agents.
 
