@@ -139,6 +139,8 @@ pub struct SessionRecord {
     pub space: Option<String>,
     /// That space's id on its machine, recorded with `space`.
     pub space_id: Option<String>,
+    /// It works in a folder that was there before it, not a worktree made for it.
+    pub in_place: bool,
 }
 
 /// Fields to change on a session; `None` leaves a field as it is. Every update bumps the revision.
@@ -1351,8 +1353,8 @@ fn insert_session(c: &rusqlite::Connection, s: &SessionRecord) -> Result<()> {
     c.execute(
         "INSERT INTO sessions (id, project_id, machine_id, agent, prompt_sha256, branch,
          worktree_path, workspace_id, pane_id, lifecycle, agent_status, revision,
-         created_at, updated_at, agent_name, muted, hook_failed, error, start_commit, herdr_session, name)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
+         created_at, updated_at, agent_name, muted, hook_failed, error, start_commit, herdr_session, name, in_place)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
         params![
             s.id,
             s.project_id,
@@ -1374,7 +1376,8 @@ fn insert_session(c: &rusqlite::Connection, s: &SessionRecord) -> Result<()> {
             s.error,
             s.start_commit,
             s.herdr_session,
-            s.name
+            s.name,
+            s.in_place
         ],
     )?;
     Ok(())
@@ -1459,6 +1462,7 @@ fn raw_session(r: &Row<'_>) -> rusqlite::Result<RawSession> {
             name: r.get("name")?,
             space: r.get("space")?,
             space_id: r.get("space_id")?,
+            in_place: r.get("in_place")?,
         },
         r.get("lifecycle")?,
     ))

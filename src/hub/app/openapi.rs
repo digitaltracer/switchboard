@@ -53,6 +53,8 @@ use super::types::*;
         super::post_activity_summary,
         super::get_away_settings,
         super::set_away_settings,
+        super::get_worktree_settings,
+        super::set_worktree_settings,
         super::set_ship_buttons,
         super::post_message,
         super::preview_message,
@@ -69,7 +71,7 @@ use super::types::*;
     components(schemas(
         ApiError, ErrorBody, Meta, PairRequest, PairResponse, PairStatus, TokenChallengeRequest,
         Challenge, TokenRequest, TokenResponse, Project, Machine, StartOptions,
-        BackendOption, Approval, Session, Sessions,
+        BackendOption, ProjectFolders, SpaceView, SpaceFolderView, Approval, Session, Sessions,
         StartRequest, StartResponse, OperationStatus, Output, PromptRequest,
         PromptResponse, StopRequest, StopResponse, MuteRequest, MuteResponse, RenameSessionRequest,
         RenameAgentRequest, RenameSpaceRequest, RenameResponse, CloseAgentRequest, CloseAgentResponse, DecisionKind,
@@ -82,7 +84,7 @@ use super::types::*;
         LiveRegistrationRequest, LiveMode, LiveBoardView, LiveWaitingView,
         FileDiffView, DiffHunkView, DiffLineView,
         ShipButtonView, ShipScope, ShipButtons, SetShipButtonsRequest,
-        Activity, AwayAgentView, AwayFactView, SummaryRequest, SummaryResponse, AwaySettingsView,
+        Activity, AwayAgentView, AwayFactView, SummaryRequest, SummaryResponse, AwaySettingsView, WorktreeSettingsView,
     )),
     modifiers(&DeviceToken),
 )]

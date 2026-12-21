@@ -69,6 +69,7 @@ impl Rig {
                 branch: None,
                 worktree_path: None,
                 workspace_id: None,
+                in_place: false,
                 pane_id: None,
                 lifecycle: Lifecycle::Running,
                 agent_status: "working".into(),

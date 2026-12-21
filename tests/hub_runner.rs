@@ -35,6 +35,8 @@ const TOKEN: &str = "mac-runner-token";
 
 /// A hub whose runner dials in with a token, or one that drives its own machine (`local`).
 fn hub_config(db: &Path, local: bool) -> HubConfig {
+    let demo = db.with_file_name("demo");
+    std::fs::create_dir_all(&demo).unwrap();
     let machine = if local {
         format!(
             "[machines.local]\nstate_dir = \"{}\"",
@@ -56,19 +58,20 @@ fn hub_config(db: &Path, local: bool) -> HubConfig {
         [[projects]]
         id = "demo"
         description = "scratch project"
-        repos = {{ mac = "/srv/demo" }}
+        repos = {{ mac = "{}" }}
         "#,
         db.display(),
-        machine
+        machine,
+        demo.display()
     ))
     .unwrap()
 }
 
-/// A scripted Herdr session: records methods, can hold `worktree.create` to widen a start.
+/// A scripted Herdr session: records methods, can hold `workspace.create` to widen a start.
 struct FakeHerdr {
     socket: PathBuf,
     calls: Arc<Mutex<Vec<String>>>,
-    worktree_delay_ms: Arc<AtomicU64>,
+    open_delay_ms: Arc<AtomicU64>,
     /// What `agent.read` returns.
     screen: Arc<Mutex<String>>,
 }
@@ -84,9 +87,9 @@ impl FakeHerdr {
         let socket = dir.join("herdr.sock");
         let listener = UnixListener::bind(&socket).unwrap();
         let calls = Arc::new(Mutex::new(Vec::new()));
-        let worktree_delay_ms = Arc::new(AtomicU64::new(0));
+        let open_delay_ms = Arc::new(AtomicU64::new(0));
         let screen = Arc::new(Mutex::new("all done\n".to_owned()));
-        let (log, delay, text) = (calls.clone(), worktree_delay_ms.clone(), screen.clone());
+        let (log, delay, text) = (calls.clone(), open_delay_ms.clone(), screen.clone());
         tokio::spawn(async move {
             loop {
                 let (stream, _) = listener.accept().await.unwrap();
@@ -99,16 +102,14 @@ impl FakeHerdr {
                     let method = req["method"].as_str().unwrap().to_owned();
                     log.lock().unwrap().push(method.clone());
                     let result = match method.as_str() {
-                        "worktree.create" => {
+                        "workspace.create" => {
                             let ms = delay.load(Ordering::SeqCst);
                             tokio::time::sleep(Duration::from_millis(ms)).await;
-                            json!({"type": "worktree_created",
+                            json!({"type": "workspace_created",
                                 "workspace": {"workspace_id": "w2", "label": "x", "agent_status": "unknown"},
                                 "tab": {"tab_id": "w2:t1", "workspace_id": "w2"},
                                 "root_pane": {"pane_id": "w2:p1", "workspace_id": "w2", "tab_id": "w2:t1",
-                                              "agent_status": "unknown", "revision": 0},
-                                "worktree": {"path": "/wt/demo", "branch": "sb/x", "label": "demo",
-                                             "is_linked_worktree": true}})
+                                              "agent_status": "unknown", "revision": 0}})
                         }
                         "agent.start" => {
                             json!({"type": "agent_started", "agent": agent_info("idle"), "argv": []})
@@ -131,7 +132,7 @@ impl FakeHerdr {
         Self {
             socket,
             calls,
-            worktree_delay_ms,
+            open_delay_ms,
             screen,
         }
     }
@@ -348,6 +349,7 @@ impl World {
                     request_id: Some(request_id.into()),
                     backend: None,
                     space_id: None,
+                    place: Default::default(),
                 },
             )
             .await
@@ -413,12 +415,16 @@ async fn full_flow(w: World) {
     let started = w.start("build the thing", "rq-1").await.unwrap();
     assert_eq!(started.outcome, StartOutcome::Started);
     let sid = started.session_id.clone();
-    assert_eq!(w.herdr.count("worktree.create"), 1);
+    assert_eq!(w.herdr.count("workspace.create"), 1);
     assert_eq!(w.herdr.count("agent.prompt"), 1);
     let s = w.svc().get(&sid, None, Duration::ZERO).await.unwrap();
     assert_eq!(
-        (s.lifecycle, s.worktree_path.as_deref()),
-        (Lifecycle::Running, Some("/wt/demo"))
+        (s.lifecycle, s.worktree_path, s.in_place),
+        (
+            Lifecycle::Running,
+            Some(w.dir.path().join("demo").to_string_lossy().into_owned()),
+            true
+        )
     );
 
     let helper = w.ask_permission(&sid, "touch probe");
@@ -464,7 +470,7 @@ async fn full_flow(w: World) {
         (replay.session_id.as_str(), replay.outcome),
         (sid.as_str(), StartOutcome::Replayed)
     );
-    assert_eq!(w.herdr.count("worktree.create"), 1);
+    assert_eq!(w.herdr.count("workspace.create"), 1);
 
     let stopped = w.svc().stop(&w.bot, &sid, false).await.unwrap();
     assert!(!stopped.worktree_removed);
@@ -543,7 +549,7 @@ async fn a_question_and_a_plan_are_answered_through_the_hook() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn connection_dropped_mid_start_reconciles_without_a_second_agent() {
     let w = World::new().await;
-    w.herdr.worktree_delay_ms.store(1_500, Ordering::SeqCst);
+    w.herdr.open_delay_ms.store(1_500, Ordering::SeqCst);
     let svc = w.svc().clone();
     let bot = w.bot.clone();
     let start = tokio::spawn(async move {
@@ -558,12 +564,13 @@ async fn connection_dropped_mid_start_reconciles_without_a_second_agent() {
                 request_id: Some("rq-2".into()),
                 backend: None,
                 space_id: None,
+                place: Default::default(),
             },
         )
         .await
     });
-    wait_for("worktree.create", || async {
-        w.herdr.count("worktree.create") == 1
+    wait_for("workspace.create", || async {
+        w.herdr.count("workspace.create") == 1
     })
     .await;
     w.proxy.cut();
@@ -597,7 +604,7 @@ async fn connection_dropped_mid_start_reconciles_without_a_second_agent() {
         .unwrap()
         .unwrap();
     assert_eq!(op.state, OpState::Done);
-    assert_eq!(w.herdr.count("worktree.create"), 1);
+    assert_eq!(w.herdr.count("workspace.create"), 1);
     assert_eq!(w.herdr.count("agent.start"), 1);
     assert_eq!(w.herdr.count("agent.prompt"), 1);
     let kinds: Vec<String> = w
@@ -692,7 +699,7 @@ async fn hub_restart_on_its_database_keeps_sessions_and_denies_the_open_approval
         .await
         .unwrap();
     assert_eq!(p.agent_status.as_deref(), Some("working"));
-    assert_eq!(w.herdr.count("worktree.create"), 1);
+    assert_eq!(w.herdr.count("workspace.create"), 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

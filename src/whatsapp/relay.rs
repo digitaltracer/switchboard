@@ -383,6 +383,7 @@ impl Relay {
             request_id: Some(rid.to_owned()),
             backend: None,
             space_id: None,
+            place: Default::default(),
         };
         let (svc, caller, tx, to) = (
             self.svc.clone(),
@@ -409,9 +410,8 @@ impl Relay {
                     agent: r.agent_name.clone(),
                 });
                 format!(
-                    "Started {label} in {}, branch {}. Messages that name no project now go to it.",
-                    r.project_id,
-                    r.branch.unwrap_or_default()
+                    "Started {label} in {}. Messages that name no project now go to it.",
+                    r.project_id
                 )
             }
             Err(e) => format!("Couldn't start that session: {e}"),
@@ -641,10 +641,12 @@ impl Relay {
                     if self.current.as_ref() == Some(target) {
                         self.current = None;
                     }
-                    format!(
-                        "Stopped {label}. Its worktree and branch {} are kept.",
-                        r.branch.unwrap_or_default()
-                    )
+                    match r.branch {
+                        Some(b) => {
+                            format!("Stopped {label}. Its worktree and branch {b} are kept.")
+                        }
+                        None => format!("Stopped {label}. The project's folder is as it left it."),
+                    }
                 }
                 Err(e) => format!("Couldn't stop {label}: {e}"),
             },

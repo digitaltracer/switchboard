@@ -176,6 +176,38 @@ pub struct StartOptions {
     pub default: Option<String>,
     /// One entry per backend, `hc` first.
     pub backends: Vec<BackendOption>,
+    /// Each project's folder there. A start may then give `folder` or `worktree`; without either
+    /// it works in the project's folder. Absent from an older hub, and when the machine's runner
+    /// is too old, which then can't start anything until it is updated.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub projects: Option<Vec<ProjectFolders>>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ProjectFolders {
+    pub project_id: String,
+    /// Its own folder, `~/` for the home folder.
+    pub folder: String,
+    /// A new worktree's folder is this followed by its name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub worktree_prefix: Option<String>,
+    /// Why no worktree can be made, to show the owner.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub worktree_problem: Option<String>,
+}
+
+impl From<crate::hub::service::places::ProjectPlaces> for ProjectFolders {
+    fn from(p: crate::hub::service::places::ProjectPlaces) -> Self {
+        Self {
+            project_id: p.project_id,
+            folder: p.places.folder,
+            worktree_prefix: p.places.worktree_prefix,
+            worktree_problem: p.places.problem,
+        }
+    }
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -202,6 +234,7 @@ impl StartOptions {
                 machine_id,
                 default: None,
                 backends: vec![too_old("hc"), too_old("herdr")],
+                projects: None,
             };
         };
         Self {
@@ -216,6 +249,7 @@ impl StartOptions {
                     reason: b.reason,
                 })
                 .collect(),
+            projects: None,
         }
     }
 }
@@ -368,7 +402,27 @@ pub struct Session {
     /// `POST /sessions/{id}/rename` can name it. Older hubs leave it out.
     #[schema(required = false)]
     pub can_rename: bool,
+    /// The folder it works in, `~/` for a home folder. Absent until it has started, and from
+    /// older hubs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub folder: Option<String>,
+    /// That folder was there before it and is never removed; `false` for a worktree made for it.
+    /// Older hubs leave it out.
+    #[schema(required = false)]
+    pub in_place: bool,
     pub pending_approvals: Vec<Approval>,
+}
+
+/// `/Users/me/work/x` as `~/work/x`, masked. The hub doesn't know another machine's home, so this
+/// goes by where macOS and Linux keep them.
+fn home_tilde(path: &str) -> String {
+    let rest = ["/Users/", "/home/"]
+        .iter()
+        .find_map(|root| path.strip_prefix(root))
+        .and_then(|r| r.split_once('/'))
+        .map(|(_, rest)| format!("~/{rest}"));
+    crate::redact::redact_str(rest.as_deref().unwrap_or(path))
 }
 
 impl From<SessionView> for Session {
@@ -398,6 +452,8 @@ impl From<SessionView> for Session {
             space: s.space,
             space_id: s.space_id,
             can_rename: s.lifecycle != crate::store::Lifecycle::Deleted,
+            folder: s.worktree_path.as_deref().map(home_tilde),
+            in_place: s.in_place,
         }
     }
 }
@@ -442,6 +498,14 @@ pub struct StartRequest {
     /// bad request. A space that has gone fails with `not_found` before anything is created.
     #[serde(default)]
     pub space_id: Option<String>,
+    /// A folder from `GET /agents`' `spaces`, for the session to work in: a checkout of the
+    /// project that exists. Omitted, it works in the project's own folder.
+    #[serde(default)]
+    pub folder: Option<String>,
+    /// Makes a new worktree by this name, with a branch of the same name, and works there. Up to
+    /// 60 lowercase letters, digits, `-` and `_`. Not with `folder`.
+    #[serde(default)]
+    pub worktree: Option<String>,
 }
 
 fn yes() -> bool {
@@ -621,6 +685,17 @@ pub struct AwaySettingsView {
     pub summary: bool,
     /// The model it uses, e.g. `haiku`.
     pub model: String,
+}
+
+/// Where new worktrees go, kept on the hub.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct WorktreeSettingsView {
+    /// `sibling` (`<repo>-<name>` beside the project, the default), `herdr`
+    /// (`~/.herdr/worktrees/<repo>/<name>`) or `folder` (`<repo>-<name>` in `folder`).
+    pub location: String,
+    /// For `folder`: a full path, or one from `~/`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
 }
 
 /// A button on a finished agent that asks it to run one of its own skills.
@@ -1120,9 +1195,52 @@ pub fn backend(herdr_session: Option<&str>) -> &'static str {
     }
 }
 
+/// A Herdr app space.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SpaceView {
+    pub machine_id: String,
+    pub space_id: String,
+    /// As `space` on its agents. Untrusted text.
+    pub name: String,
+    /// The folders its terminals are in, in tab order.
+    pub folders: Vec<SpaceFolderView>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SpaceFolderView {
+    /// `~/` for the home folder.
+    pub path: String,
+    /// The project it is a checkout of; absent when it's in none, so nothing can start there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub project_id: Option<String>,
+}
+
+impl From<crate::hub::service::places::Space> for SpaceView {
+    fn from(s: crate::hub::service::places::Space) -> Self {
+        Self {
+            machine_id: s.machine_id,
+            space_id: s.space_id,
+            name: s.name,
+            folders: s
+                .folders
+                .into_iter()
+                .map(|f| SpaceFolderView {
+                    path: f.path,
+                    project_id: f.project_id,
+                })
+                .collect(),
+        }
+    }
+}
+
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Agents {
     pub agents: Vec<AgentView>,
+    /// The Herdr app's spaces, those with no agent too, in the app's order, from the machines
+    /// that can list them. Older hubs leave it out.
+    #[schema(required = false)]
+    pub spaces: Vec<SpaceView>,
     /// Agents Switchboard didn't start that ended in the last day, latest first. Older hubs
     /// leave it out.
     #[schema(required = false)]

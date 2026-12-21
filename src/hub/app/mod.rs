@@ -26,7 +26,7 @@ use crate::auth::device::{
 };
 use crate::cli::Agent;
 use crate::proto::auth::bearer;
-use crate::proto::{AgentPromptOutcome, ErrorCode, StartBackend};
+use crate::proto::{AgentPromptOutcome, ErrorCode, StartBackend, WorktreeLocation};
 use crate::store::{AnswerProof, DeviceRecord, DeviceState, PushEnv, PushProvider};
 use types::*;
 
@@ -83,6 +83,10 @@ pub fn routes(state: AppState) -> Router {
         .route(
             "/settings/away",
             get(get_away_settings).put(set_away_settings),
+        )
+        .route(
+            "/settings/worktrees",
+            get(get_worktree_settings).put(set_worktree_settings),
         )
         .layer(middleware::from_fn(check_build))
         .route("/messages", post(post_message))
@@ -366,8 +370,11 @@ pub async fn get_start_options(
     _d: DeviceAuth,
     Path(id): Path<String>,
 ) -> ApiResult<StartOptions> {
-    let o = st.svc.start_options(&id).await?;
-    Ok(Json(StartOptions::of(id, o)))
+    let (o, projects) = tokio::try_join!(st.svc.start_options(&id), st.svc.project_places(&id))?;
+    Ok(Json(StartOptions {
+        projects: projects.map(|ps| ps.into_iter().map(Into::into).collect()),
+        ..StartOptions::of(id, o)
+    }))
 }
 
 #[utoipa::path(get, path = "/app/v1/sessions", tag = "sessions", security(("device_token" = [])),
@@ -411,6 +418,12 @@ pub async fn start_session(
             Some(StartBackend::parse(b).ok_or_else(|| bad(&format!("unknown backend {b:?}")))?)
         }
     };
+    let place = match (req.folder, req.worktree) {
+        (Some(_), Some(_)) => return Err(bad("give a folder or a new worktree, not both")),
+        (Some(f), None) => service::StartPlace::Folder(f),
+        (None, Some(name)) => service::StartPlace::Worktree(name),
+        (None, None) => service::StartPlace::Project,
+    };
     let r = st
         .svc
         .start(
@@ -424,6 +437,7 @@ pub async fn start_session(
                 request_id: Some(req.request_id),
                 backend,
                 space_id: req.space_id,
+                place,
             },
         )
         .await?;
@@ -766,6 +780,7 @@ async fn follow(
                         request_id: Some(request_id.to_owned()),
                         backend: None,
                         space_id: None,
+                        place: service::StartPlace::Project,
                     },
                 )
                 .await?;
@@ -780,13 +795,9 @@ async fn follow(
                 machine: started.machine_id.clone(),
                 agent: started.agent_name.clone(),
             };
-            let branch = started.branch.clone().unwrap_or_default();
             let mut out = reply(
                 "started",
-                format!(
-                    "Started {label} in {}, branch {branch}.",
-                    started.project_id
-                ),
+                format!("Started {label} in {}.", started.project_id),
                 Some(&target),
             );
             out.start = Some(started.into());
@@ -882,7 +893,7 @@ pub async fn list_agents(
             false => None,
         }
     };
-    let (agents, activity) = tokio::join!(st.svc.herdr_agents(), activity);
+    let (agents, activity, spaces) = tokio::join!(st.svc.herdr_agents(), activity, st.svc.spaces());
     let agents = agents?
         .into_iter()
         .map(|(machine_id, a)| AgentView {
@@ -925,6 +936,7 @@ pub async fn list_agents(
         .unzip();
     Ok(Json(Agents {
         agents,
+        spaces: spaces.into_iter().map(Into::into).collect(),
         ended,
         activity,
         activity_machines,
@@ -1400,6 +1412,44 @@ pub async fn set_away_settings(
         model: req.model.trim().to_owned(),
     };
     st.svc.set_away_settings(&d.caller(), s).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(get, path = "/app/v1/settings/worktrees", tag = "devices",
+    security(("device_token" = [])), responses((status = 200, description = "OK", body = WorktreeSettingsView)))]
+pub async fn get_worktree_settings(
+    State(st): State<AppState>,
+    _d: DeviceAuth,
+) -> ApiResult<WorktreeSettingsView> {
+    let (location, folder) = match st.svc.worktree_location().await? {
+        WorktreeLocation::Sibling => ("sibling", None),
+        WorktreeLocation::Herdr => ("herdr", None),
+        WorktreeLocation::Folder { path } => ("folder", Some(path)),
+    };
+    Ok(Json(WorktreeSettingsView {
+        location: location.into(),
+        folder,
+    }))
+}
+
+#[utoipa::path(put, path = "/app/v1/settings/worktrees", tag = "devices",
+    security(("device_token" = [])), request_body = WorktreeSettingsView,
+    responses((status = 204, description = "Done"), (status = 400, description = "Bad request", body = ApiError)))]
+/// Where worktrees made from now on go. Those that exist stay where they are.
+pub async fn set_worktree_settings(
+    State(st): State<AppState>,
+    d: DeviceAuth,
+    Json(req): Json<WorktreeSettingsView>,
+) -> Result<StatusCode, AppError> {
+    let location = match req.location.as_str() {
+        "sibling" => WorktreeLocation::Sibling,
+        "herdr" => WorktreeLocation::Herdr,
+        "folder" => WorktreeLocation::Folder {
+            path: req.folder.unwrap_or_default().trim().to_owned(),
+        },
+        other => return Err(bad(&format!("unknown location {other:?}"))),
+    };
+    st.svc.set_worktree_location(&d.caller(), location).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

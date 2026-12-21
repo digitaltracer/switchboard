@@ -20,8 +20,8 @@ use crate::cli::Agent;
 use crate::config::{HubConfig, ProjectConfig};
 use crate::proto::{
     AgentActivity, AgentPromptOutcome, AgentSummary, CAP_ACTIVITY, CAP_CLOSE, CAP_DIFF, CAP_MANAGE,
-    CAP_START_BACKEND, DialogView, ErrorCode, Event, Frame, Hello, Op, OwnedSession, ProtoError,
-    SkillInfo, StartBackend, StartOptions, TranscriptPage,
+    CAP_PLACE, CAP_START_BACKEND, DialogView, ErrorCode, Event, Frame, Hello, Op, OwnedSession,
+    Place, ProtoError, SkillInfo, StartBackend, StartOptions, TranscriptPage,
 };
 use crate::redact::{redact, redact_as, redact_str};
 use crate::runner::random_id;
@@ -347,6 +347,19 @@ pub struct StartRequest {
     /// A Herdr app space, by the id a listing gave, for its tab to open in instead of a new
     /// space. It implies the Herdr app.
     pub space_id: Option<String>,
+    pub place: StartPlace,
+}
+
+/// Which folder a new session works in. A worktree is made only when one is asked for.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum StartPlace {
+    /// The project's own folder.
+    #[default]
+    Project,
+    /// Another checkout of the project, as `spaces` lists it.
+    Folder(String),
+    /// A new worktree by this name, where the owner's setting puts it.
+    Worktree(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -368,6 +381,7 @@ pub struct StartResult {
     pub machine_id: String,
     pub agent: String,
     pub agent_name: Option<String>,
+    /// The branch of the worktree made for it; none when it works in a folder that was there.
     pub branch: Option<String>,
     pub muted: bool,
     pub outcome: StartOutcome,
@@ -453,6 +467,8 @@ pub struct SessionView {
     pub space: Option<String>,
     /// That space's id on its machine.
     pub space_id: Option<String>,
+    /// `worktree_path` was there before it, so nothing removes it.
+    pub in_place: bool,
 }
 
 /// Every session, newest first, at one list revision.
@@ -1131,6 +1147,28 @@ impl SessionService {
         if let Some(s) = space {
             fp_args["space"] = json!(s);
         }
+        let place = match &req.place {
+            StartPlace::Project => Place::Folder { folder: None },
+            StartPlace::Folder(f) => {
+                crate::runner::places::check_folder(f).map_err(HubError::BadRequest)?;
+                fp_args["folder"] = json!(f);
+                Place::Folder {
+                    folder: Some(f.clone()),
+                }
+            }
+            StartPlace::Worktree(name) => {
+                crate::runner::places::check_name(name).map_err(HubError::BadRequest)?;
+                fp_args["worktree"] = json!(name);
+                Place::Worktree {
+                    name: name.clone(),
+                    location: self.worktree_location().await?,
+                }
+            }
+        };
+        let branch = match &place {
+            Place::Folder { .. } => None,
+            Place::Worktree { name, .. } => Some(name.clone()),
+        };
         let fp = fingerprint(&fp_args);
         let rid = req.request_id.as_deref();
         if let Some(v) = self.replayed(rid, KIND_START, &fp).await? {
@@ -1148,6 +1186,10 @@ impl SessionService {
             return Err(HubError::BackendUnsupported(machine));
         }
         if space.is_some() && !self.runners.can(&machine, CAP_MANAGE) {
+            return Err(HubError::RunnerTooOld(machine));
+        }
+        // An older runner would make a worktree nobody asked for.
+        if !self.runners.can(&machine, CAP_PLACE) {
             return Err(HubError::RunnerTooOld(machine));
         }
 
@@ -1177,7 +1219,8 @@ impl SessionService {
             machine_id: machine.clone(),
             agent: agent.as_str().to_owned(),
             prompt_sha256,
-            branch: Some(format!("sb/{session_id}")),
+            in_place: branch.is_none(),
+            branch,
             worktree_path: None,
             workspace_id: None,
             pane_id: None,
@@ -1219,6 +1262,7 @@ impl SessionService {
                 "branch": record.branch, "notify": req.notify, "prompt": prompt,
                 "backend": backend.map(StartBackend::as_str),
                 "space_id": space,
+                "place": place,
                 "name": record.name,
                 "operation_id": op_id,
             }),
@@ -1229,13 +1273,13 @@ impl SessionService {
             session_id: session_id.clone(),
             project_id: project.id.clone(),
             repo_path: repo.to_string_lossy().into_owned(),
-            branch: record.branch.clone().expect("set above"),
+            branch: record.branch.clone().unwrap_or_default(),
             agent,
             prompt: prompt.clone(),
             deny_patterns: project.deny_patterns.clone(),
             backend,
             space: space.map(str::to_owned),
-            place: None,
+            place: Some(place),
         };
         match self.runners.call(&machine, op, START_TIMEOUT).await {
             Ok(v) => {
@@ -2220,7 +2264,10 @@ impl SessionService {
                 },
                 names,
                 status: s.agent_status.clone(),
-                detail: format!("{} · {}", s.project_id, s.branch.unwrap_or_default()),
+                detail: match s.branch {
+                    Some(b) => format!("{} · {b}", s.project_id),
+                    None => s.project_id,
+                },
                 approvals: s
                     .pending_approvals
                     .iter()
@@ -3108,7 +3155,8 @@ impl SessionService {
             session_id: session_id.to_owned(),
             herdr_session: s.herdr_session.clone(),
             repo_path,
-            worktree_path: s.worktree_path.clone(),
+            // A folder that was there before the session is never the runner's to remove.
+            worktree_path: s.worktree_path.clone().filter(|_| !s.in_place),
             branch: s.branch.clone(),
         };
         let v = match self.runners.call(&s.machine_id, op, STOP_TIMEOUT).await {
@@ -3196,6 +3244,7 @@ impl SessionService {
             name: s.name,
             space: s.space,
             space_id: s.space_id,
+            in_place: s.in_place,
         })
     }
 
@@ -4180,6 +4229,8 @@ async fn approval_now(svc: &SessionService, id: &str) -> Result<ApprovalRecord, 
 
 #[path = "away.rs"]
 pub mod away;
+#[path = "places.rs"]
+pub mod places;
 
 #[cfg(test)]
 #[path = "service_tests.rs"]

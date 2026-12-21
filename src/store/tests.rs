@@ -28,6 +28,7 @@ fn session(id: &str, created_at: i64) -> SessionRecord {
         name: None,
         space: None,
         space_id: None,
+        in_place: false,
     }
 }
 

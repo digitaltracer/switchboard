@@ -2091,6 +2091,68 @@
         ]
       }
     },
+    "/app/v1/settings/worktrees": {
+      "get": {
+        "tags": [
+          "devices"
+        ],
+        "operationId": "get_worktree_settings",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorktreeSettingsView"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "device_token": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "Where worktrees made from now on go. Those that exist stay where they are.",
+        "operationId": "set_worktree_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorktreeSettingsView"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "device_token": []
+          }
+        ]
+      }
+    },
     "/app/v1/messages": {
       "post": {
         "tags": [
@@ -2981,6 +3043,13 @@
             "items": {
               "$ref": "#/components/schemas/AgentView"
             }
+          },
+          "spaces": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpaceView"
+            },
+            "description": "The Herdr app's spaces, those with no agent too, in the app's order, from the machines\nthat can list them. Older hubs leave it out."
           },
           "ended": {
             "type": "array",
@@ -4632,6 +4701,30 @@
           }
         }
       },
+      "ProjectFolders": {
+        "type": "object",
+        "required": [
+          "project_id",
+          "folder"
+        ],
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "folder": {
+            "type": "string",
+            "description": "Its own folder, `~/` for the home folder."
+          },
+          "worktree_prefix": {
+            "type": "string",
+            "description": "A new worktree's folder is this followed by its name."
+          },
+          "worktree_problem": {
+            "type": "string",
+            "description": "Why no worktree can be made, to show the owner."
+          }
+        }
+      },
       "PromptRequest": {
         "type": "object",
         "required": [
@@ -4900,6 +4993,14 @@
             "type": "boolean",
             "description": "`POST /sessions/{id}/rename` can name it. Older hubs leave it out."
           },
+          "folder": {
+            "type": "string",
+            "description": "The folder it works in, `~/` for a home folder. Absent until it has started, and from\nolder hubs."
+          },
+          "in_place": {
+            "type": "boolean",
+            "description": "That folder was there before it and is never removed; `false` for a worktree made for it.\nOlder hubs leave it out."
+          },
           "pending_approvals": {
             "type": "array",
             "items": {
@@ -5046,6 +5147,51 @@
           }
         }
       },
+      "SpaceFolderView": {
+        "type": "object",
+        "required": [
+          "path"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "`~/` for the home folder."
+          },
+          "project_id": {
+            "type": "string",
+            "description": "The project it is a checkout of; absent when it's in none, so nothing can start there."
+          }
+        }
+      },
+      "SpaceView": {
+        "type": "object",
+        "description": "A Herdr app space.",
+        "required": [
+          "machine_id",
+          "space_id",
+          "name",
+          "folders"
+        ],
+        "properties": {
+          "machine_id": {
+            "type": "string"
+          },
+          "space_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "description": "As `space` on its agents. Untrusted text."
+          },
+          "folders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpaceFolderView"
+            },
+            "description": "The folders its terminals are in, in tab order."
+          }
+        }
+      },
       "StartOptions": {
         "type": "object",
         "description": "Where a new session on one machine opens, and what the New session screen may choose.",
@@ -5067,6 +5213,13 @@
               "$ref": "#/components/schemas/BackendOption"
             },
             "description": "One entry per backend, `hc` first."
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectFolders"
+            },
+            "description": "Each project's folder there. A start may then give `folder` or `worktree`; without either\nit works in the project's folder. Absent from an older hub, and when the machine's runner\nis too old, which then can't start anything until it is updated."
           }
         }
       },
@@ -5118,6 +5271,20 @@
               "null"
             ],
             "description": "A Herdr app space, by the `space_id` a session or agent listed, for the session's tab to\nopen in instead of a new space. Only with the Herdr app: with `backend` `herdr` it is a\nbad request. A space that has gone fails with `not_found` before anything is created."
+          },
+          "folder": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A folder from `GET /agents`' `spaces`, for the session to work in: a checkout of the\nproject that exists. Omitted, it works in the project's own folder."
+          },
+          "worktree": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Makes a new worktree by this name, with a branch of the same name, and works there. Up to\n60 lowercase letters, digits, `-` and `_`. Not with `folder`."
           }
         }
       },
@@ -5452,6 +5619,26 @@
               "null"
             ],
             "description": "Who sent a `peer` message: the sending terminal's agent name, else its id."
+          }
+        }
+      },
+      "WorktreeSettingsView": {
+        "type": "object",
+        "description": "Where new worktrees go, kept on the hub.",
+        "required": [
+          "location"
+        ],
+        "properties": {
+          "location": {
+            "type": "string",
+            "description": "`sibling` (`<repo>-<name>` beside the project, the default), `herdr`\n(`~/.herdr/worktrees/<repo>/<name>`) or `folder` (`<repo>-<name>` in `folder`)."
+          },
+          "folder": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For `folder`: a full path, or one from `~/`."
           }
         }
       }

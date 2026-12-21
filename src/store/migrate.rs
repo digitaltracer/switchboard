@@ -33,6 +33,10 @@ pub const MIGRATIONS: &[(u32, &str)] = &[
         17,
         include_str!("../../migrations/0017_session_space_id.sql"),
     ),
+    (
+        18,
+        include_str!("../../migrations/0018_session_in_place.sql"),
+    ),
 ];
 
 pub fn run(conn: &mut Connection, db_path: Option<&Path>) -> Result<u32, StoreError> {

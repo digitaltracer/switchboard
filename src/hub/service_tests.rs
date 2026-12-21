@@ -4,6 +4,7 @@ use serde_json::json;
 use tokio::task::JoinHandle;
 
 use super::*;
+use crate::proto::WorktreeLocation;
 use crate::proto::auth::hash_token;
 use crate::proto::{Outcome, PROTOCOL_VERSION, Req, Resp};
 
@@ -98,6 +99,17 @@ async fn connect_with(
     svc: &Arc<SessionService>,
     machine: &str,
     sessions: Vec<OwnedSession>,
+    mut capabilities: Vec<String>,
+) -> FakeRunner {
+    capabilities.push(CAP_PLACE.into());
+    connect_only(svc, machine, sessions, capabilities).await
+}
+
+/// A runner with exactly these capabilities.
+async fn connect_only(
+    svc: &Arc<SessionService>,
+    machine: &str,
+    sessions: Vec<OwnedSession>,
     capabilities: Vec<String>,
 ) -> FakeRunner {
     let hello = Hello {
@@ -171,7 +183,7 @@ impl FakeRunner {
         };
         self.ok(
             req.id,
-            json!({"session_id": session_id, "branch": branch, "worktree_path": "/wt/x",
+            json!({"session_id": session_id, "branch": Some(branch).filter(|b| !b.is_empty()), "worktree_path": "/wt/x",
                    "workspace_id": "w2", "pane_id": "w2:p1"}),
         )
         .await;
@@ -189,6 +201,7 @@ fn start_req(machine: &str, prompt: &str, request_id: Option<&str>) -> StartRequ
         request_id: request_id.map(str::to_owned),
         backend: None,
         space_id: None,
+        place: StartPlace::Project,
     }
 }
 
@@ -1187,12 +1200,10 @@ async fn delete_denies_approvals_and_leaves_the_list_but_not_the_record() {
     assert_eq!(session_id, sid);
     assert_eq!(
         (herdr_session, worktree_path, branch),
-        (
-            record.herdr_session,
-            record.worktree_path,
-            record.branch.clone()
-        )
+        (record.herdr_session, None, None),
+        "it worked in the project's folder, which isn't the runner's to remove"
     );
+    assert_eq!(record.worktree_path.as_deref(), Some("/wt/x"));
     assert!(
         repo_path.is_some(),
         "the runner needs the repo to check the worktree"
@@ -1989,7 +2000,7 @@ async fn the_start_records_the_runners_starting_commit() {
     let sha = "0123456789abcdef0123456789abcdef01234567";
     vps.ok(
         req.id,
-        json!({"session_id": session_id, "branch": branch, "worktree_path": "/wt/x",
+        json!({"session_id": session_id, "branch": Some(branch).filter(|b| !b.is_empty()), "worktree_path": "/wt/x",
                "workspace_id": "w2", "pane_id": "w2:p1", "start_commit": sha}),
     )
     .await;
@@ -3213,4 +3224,149 @@ fn a_diff_is_masked_line_by_line_and_a_private_key_whole() {
     for p in ["src/env.rs", "README.md", "keys.ts", "docs/pem.md"] {
         assert!(!secret_file(p), "{p}");
     }
+}
+
+// Which folder a session works in.
+
+fn placed(place: StartPlace, prompt: &str) -> StartRequest {
+    StartRequest {
+        place,
+        ..start_req("mac", prompt, None)
+    }
+}
+
+#[tokio::test]
+async fn a_worktree_is_made_only_when_asked_for() {
+    let r = rig().await;
+    let mut mac = connect(&r.svc, "mac", vec![]).await;
+    let cases = [
+        (StartPlace::Project, Place::Folder { folder: None }, None),
+        (
+            StartPlace::Folder("~/work/app-fix".into()),
+            Place::Folder {
+                folder: Some("~/work/app-fix".into()),
+            },
+            None,
+        ),
+        (
+            StartPlace::Worktree("fix-retry".into()),
+            Place::Worktree {
+                name: "fix-retry".into(),
+                location: WorktreeLocation::Herdr,
+            },
+            Some("fix-retry"),
+        ),
+    ];
+    r.svc
+        .set_worktree_location(&r.bot, WorktreeLocation::Herdr)
+        .await
+        .unwrap();
+    for (i, (ask, want, branch)) in cases.into_iter().enumerate() {
+        let task = spawn_start(&r, placed(ask, &format!("bug {i}")));
+        let req = mac.req().await;
+        let Op::StartSession {
+            place, branch: b, ..
+        } = &req.op
+        else {
+            panic!("{:?}", req.op);
+        };
+        assert_eq!(place.as_ref(), Some(&want));
+        assert_eq!(b, branch.unwrap_or_default());
+        mac.ok(
+            req.id,
+            json!({"workspace_id": "w2", "pane_id": "w2:p1", "branch": branch,
+                   "worktree_path": "/Users/me/work/x"}),
+        )
+        .await;
+        let id = task.await.unwrap().unwrap().session_id;
+        let s = r.svc.get(&id, None, Duration::ZERO).await.unwrap();
+        assert_eq!(
+            (s.branch.as_deref(), s.in_place),
+            (branch, branch.is_none())
+        );
+
+        // The runner is told a folder to remove only when it made it.
+        let (svc, bot) = (r.svc.clone(), r.bot.clone());
+        let del = tokio::spawn(async move { svc.delete(&bot, &id).await });
+        let req = mac.req().await;
+        let Op::Delete { worktree_path, .. } = &req.op else {
+            panic!("{:?}", req.op);
+        };
+        assert_eq!(worktree_path.is_some(), branch.is_some());
+        mac.ok(req.id, json!({"worktree_removed": false})).await;
+        del.await.unwrap().unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_runner_too_old_to_be_told_the_folder_starts_nothing() {
+    let r = rig().await;
+    let mut mac = connect_only(&r.svc, "mac", vec![], managing()).await;
+    let e = r
+        .svc
+        .start(&r.bot, start_req("mac", "x", None))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code(), "runner_too_old");
+    assert!(r.svc.project_places("mac").await.unwrap().is_none());
+    assert!(r.svc.spaces().await.is_empty());
+    mac.no_req().await;
+    assert!(r.svc.list().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn bad_folders_and_names_never_reach_the_runner() {
+    let r = rig().await;
+    let mut mac = connect(&r.svc, "mac", vec![]).await;
+    for place in [
+        StartPlace::Folder("work".into()),
+        StartPlace::Folder("~/../x".into()),
+        StartPlace::Worktree("a/b".into()),
+        StartPlace::Worktree(String::new()),
+    ] {
+        let e = r.svc.start(&r.bot, placed(place, "x")).await.unwrap_err();
+        assert_eq!(e.code(), "bad_request");
+    }
+    let inside = WorktreeLocation::Folder { path: "wt".into() };
+    let e = r
+        .svc
+        .set_worktree_location(&r.bot, inside)
+        .await
+        .unwrap_err();
+    assert_eq!(e.code(), "bad_request");
+    assert_eq!(
+        r.svc.worktree_location().await.unwrap(),
+        WorktreeLocation::Sibling
+    );
+    mac.no_req().await;
+}
+
+#[tokio::test]
+async fn spaces_name_the_project_each_folder_belongs_to() {
+    let r = rig().await;
+    let mut mac = connect(&r.svc, "mac", vec![]).await;
+    let svc = r.svc.clone();
+    let ask = tokio::spawn(async move { svc.spaces().await });
+    let req = mac.req().await;
+    let Op::Spaces { repos } = &req.op else {
+        panic!("{:?}", req.op);
+    };
+    assert!(repos.contains(&"/Users/me/switchboard".to_string()));
+    mac.ok(
+        req.id,
+        json!([{"space_id": "sp1", "name": "quiet", "folders": [
+            {"path": "~/switchboard-fix", "repo": "/Users/me/switchboard"}, {"path": "~/notes"}]}]),
+    )
+    .await;
+    let got = ask.await.unwrap();
+    assert_eq!(
+        (got[0].machine_id.as_str(), got[0].name.as_str()),
+        ("mac", "quiet")
+    );
+    let projects: Vec<_> = got[0]
+        .folders
+        .iter()
+        .map(|f| f.project_id.as_deref())
+        .collect();
+    assert_eq!(projects, [Some("switchboard"), None]);
 }

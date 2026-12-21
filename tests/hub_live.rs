@@ -205,6 +205,10 @@ async fn claude_through_the_hub_allow_deny_prompt_and_stop() {
                 request_id: Some(format!("live-{}", std::process::id())),
                 backend: None,
                 space_id: None,
+                place: switchboard::hub::service::StartPlace::Worktree(format!(
+                    "live-{}",
+                    std::process::id()
+                )),
             },
         )
         .await;

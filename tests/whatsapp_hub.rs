@@ -138,17 +138,15 @@ impl FakeHerdr {
                        "workspaces": workspaces, "tabs": [], "panes": panes, "layouts": [],
                        "agents": agents.iter().map(Self::info).collect::<Vec<_>>()}})
             }
-            "worktree.create" => {
+            "workspace.create" => {
                 let mut n = self.workspaces.lock().unwrap();
                 *n += 1;
                 let ws = format!("w{}", *n + 1);
-                json!({"type": "worktree_created",
+                json!({"type": "workspace_created",
                     "workspace": {"workspace_id": ws, "label": "x", "agent_status": "unknown"},
                     "tab": {"tab_id": format!("{ws}:t1"), "workspace_id": ws},
                     "root_pane": {"pane_id": format!("{ws}:p1"), "workspace_id": ws, "tab_id": format!("{ws}:t1"),
-                                  "agent_status": "unknown", "revision": 0},
-                    "worktree": {"path": format!("/wt/{ws}"), "branch": p["branch"], "label": "x",
-                                 "is_linked_worktree": true}})
+                                  "agent_status": "unknown", "revision": 0}})
             }
             "agent.start" => {
                 let pane = p["pane_id"].as_str().unwrap().to_owned();
@@ -231,24 +229,28 @@ impl World {
         let dir = tempfile::tempdir().unwrap();
         let (herdr, socket) = FakeHerdr::start(dir.path());
         let db = dir.path().join("hub.db");
+        for repo in ["demo", "other"] {
+            std::fs::create_dir_all(dir.path().join(repo)).unwrap();
+        }
         let cfg = HubConfig::parse(&format!(
             r#"
             public_url = "http://localhost:1"
             listen = "127.0.0.1:0"
-            database = "{}"
+            database = "{1}"
             default_machine = "mac"
             [[machines]]
             id = "mac"
-            token_hash = "{}"
+            token_hash = "{2}"
             [[projects]]
             id = "demo"
             description = "scratch"
-            repos = {{ mac = "/srv/demo" }}
+            repos = {{ mac = "{0}/demo" }}
             [[projects]]
             id = "other"
             description = "scratch too"
-            repos = {{ mac = "/srv/other" }}
+            repos = {{ mac = "{0}/other" }}
             "#,
+            dir.path().display(),
             db.display(),
             hash_token(RUNNER_TOKEN)
         ))
@@ -394,6 +396,7 @@ impl World {
                     request_id: None,
                     backend: None,
                     space_id: None,
+                    place: Default::default(),
                 },
             )
             .await
@@ -495,16 +498,15 @@ async fn a_numbered_answer_or_a_project_name_starts_a_session() {
     assert_eq!(
         done,
         format!(
-            "Started {} in demo, branch sb/{}. Messages that name no project now go to it.",
-            label("demo", &s.id),
-            s.id
+            "Started {} in demo. Messages that name no project now go to it.",
+            label("demo", &s.id)
         )
     );
     assert_eq!(
         (s.lifecycle, s.machine_id.as_str()),
         (Lifecycle::Running, "mac")
     );
-    assert!(s.worktree_path.is_some(), "a worktree per session");
+    assert!(s.in_place, "in the project's own folder");
     let agent = s.agent_name.clone().unwrap();
     assert!(agent.starts_with("sb-"));
     assert_eq!(
@@ -525,11 +527,7 @@ async fn a_numbered_answer_or_a_project_name_starts_a_session() {
         .find(|v| v.project_id == "other")
         .unwrap();
     assert!(
-        done.starts_with(&format!(
-            "Started {} in other, branch sb/{}",
-            label("other", &other.id),
-            other.id
-        )),
+        done.starts_with(&format!("Started {} in other.", label("other", &other.id))),
         "{done}"
     );
     assert_eq!(
@@ -540,7 +538,7 @@ async fn a_numbered_answer_or_a_project_name_starts_a_session() {
         w.herdr
             .methods()
             .iter()
-            .filter(|m| *m == "worktree.create")
+            .filter(|m| *m == "workspace.create")
             .count(),
         2
     );

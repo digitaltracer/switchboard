@@ -152,7 +152,8 @@ async fn rig_with(extra: &str) -> Rig {
 }
 
 /// A rig whose runner advertises `capabilities`; others are an older runner's.
-async fn rig_advertising(extra: &str, capabilities: Vec<String>) -> Rig {
+async fn rig_advertising(extra: &str, mut capabilities: Vec<String>) -> Rig {
+    capabilities.push(crate::proto::CAP_PLACE.into());
     let store = Store::open_in_memory().await.unwrap();
     let svc = SessionService::new(config(extra), store.clone(), Clock::System);
     let devices = Arc::new(Devices::new(store, Clock::System));
@@ -164,7 +165,37 @@ async fn rig_advertising(extra: &str, capabilities: Vec<String>) -> Rig {
         sessions: vec![],
         capabilities,
     };
-    let (generation, runner) = svc.runner_connected("mac", hello).await;
+    let (generation, mut asked) = svc.runner_connected("mac", hello).await;
+    // Spaces and project folders are asked for beside other things; only their own tests look.
+    let (forward, runner) = mpsc::channel(64);
+    let s = svc.clone();
+    tokio::spawn(async move {
+        while let Some(frame) = asked.recv().await {
+            let answer = match &frame {
+                Frame::Req(r) => match &r.op {
+                    Op::Spaces { repos } => json!([{"space_id": "sp-quiet", "name": "quiet",
+                        "folders": [{"path": "~/fix", "repo": repos[0]}, {"path": "~/notes"}]}]),
+                    Op::Places { repos, location } => json!([crate::runner::places::repo_places(
+                        &repos[0],
+                        location,
+                        std::path::Path::new("/Users/me")
+                    )]),
+                    _ => Value::Null,
+                },
+                _ => Value::Null,
+            };
+            let Frame::Req(r) = &frame else { continue };
+            if answer.is_null() {
+                if forward.send(frame).await.is_err() {
+                    return;
+                }
+                continue;
+            }
+            let outcome = Outcome::Ok(answer);
+            let resp = Frame::Resp(Resp { id: r.id, outcome });
+            s.runner_frame("mac", generation, resp).await;
+        }
+    });
     let app = routes(AppState {
         svc: svc.clone(),
         devices: devices.clone(),
@@ -1910,7 +1941,9 @@ async fn new_session_says_where_it_opens_and_takes_a_choice() {
         o.body,
         json!({"machine_id": "mac", "default": "herdr", "backends": [
             {"backend": "hc", "available": false, "reason": "not_answering"},
-            {"backend": "herdr", "available": true}]})
+            {"backend": "herdr", "available": true}],
+            "projects": [{"project_id": "switchboard", "folder": "~/switchboard",
+                "worktree_problem": "the project's folder isn't a git repository"}]})
     );
 
     let bad = r
@@ -2655,4 +2688,78 @@ async fn an_older_runner_is_never_sent_a_rename() {
         )
         .await;
     assert_eq!(offline.status, StatusCode::BAD_REQUEST, "unknown machine");
+}
+
+#[tokio::test]
+async fn quiet_spaces_folders_and_the_worktree_setting_reach_the_phone() {
+    let mut r = rig_advertising("", vec![crate::proto::CAP_START_BACKEND.into()]).await;
+    let (_, token) = r.pair(&Phone::new()).await;
+
+    let call = r.call_later("GET", "/agents", &token, Value::Null);
+    let req = r.req().await;
+    assert_eq!(req.op, Op::Agents);
+    r.ok(req.id, json!([])).await;
+    assert_eq!(
+        call.await.unwrap().body["spaces"],
+        json!([{"machine_id": "mac", "space_id": "sp-quiet", "name": "quiet", "folders": [
+            {"path": "~/fix", "project_id": "switchboard"}, {"path": "~/notes"}]}]),
+        "listed with no agent in it"
+    );
+
+    let call = r.call_later("GET", "/machines/mac/start-options", &token, Value::Null);
+    let req = r.req().await;
+    r.ok(req.id, json!({"default": "hc", "backends": []})).await;
+    let projects = call.await.unwrap().body["projects"].clone();
+    assert_eq!(projects[0]["project_id"], "switchboard");
+    assert_eq!(projects[0]["folder"], "~/switchboard");
+
+    let settings = "/settings/worktrees";
+    let got = r.call("GET", settings, Some(&token), None).await;
+    assert_eq!(got.body, json!({"location": "sibling"}));
+    for bad in [
+        json!({"location": "cloud"}),
+        json!({"location": "folder"}),
+        json!({"location": "folder", "folder": "wt"}),
+    ] {
+        let got = r.call("PUT", settings, Some(&token), Some(bad)).await;
+        assert_eq!(got.status, StatusCode::BAD_REQUEST, "{}", got.body);
+    }
+    let mine = json!({"location": "folder", "folder": "~/wt"});
+    let put = r
+        .call("PUT", settings, Some(&token), Some(mine.clone()))
+        .await;
+    assert_eq!(put.status, StatusCode::NO_CONTENT);
+    let got = r.call("GET", settings, Some(&token), None).await;
+    assert_eq!(got.body, mine);
+
+    let both = json!({"project_id": "switchboard", "prompt": "x", "request_id": "rq-1",
+                      "folder": "~/fix", "worktree": "fix"});
+    let got = r.call("POST", "/sessions", Some(&token), Some(both)).await;
+    assert_eq!(got.status, StatusCode::BAD_REQUEST, "{}", got.body);
+    let body = json!({"project_id": "switchboard", "prompt": "x", "request_id": "rq-2",
+                      "folder": "~/fix"});
+    let call = r.call_later("POST", "/sessions", &token, body);
+    let req = r.req().await;
+    let Op::StartSession { place, .. } = &req.op else {
+        panic!("{:?}", req.op);
+    };
+    assert_eq!(
+        *place,
+        Some(crate::proto::Place::Folder {
+            folder: Some("~/fix".into())
+        })
+    );
+    r.ok(
+        req.id,
+        json!({"workspace_id": "sp", "pane_id": "t1", "worktree_path": "/Users/me/fix"}),
+    )
+    .await;
+    let id = call.await.unwrap().body["session_id"].clone();
+    let path = format!("/sessions/{}", id.as_str().unwrap());
+    let s = r.call("GET", &path, Some(&token), None).await.body;
+    assert_eq!(
+        (&s["folder"], &s["in_place"]),
+        (&json!("~/fix"), &json!(true))
+    );
+    assert!(s.get("branch").is_none());
 }

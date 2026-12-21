@@ -160,7 +160,7 @@ impl Script {
             Op::StartSession {
                 session_id, branch, ..
             } => Outcome::Ok(json!({
-                "session_id": session_id, "branch": branch, "worktree_path": "/wt",
+                "session_id": session_id, "branch": Some(branch).filter(|b| !b.is_empty()), "worktree_path": "/wt",
                 "workspace_id": "w9", "pane_id": "w9:p1",
             })),
             Op::Decide { .. } => Outcome::Ok(json!({ "applied": true })),
@@ -192,7 +192,7 @@ impl Rig {
             runner_version: "test".into(),
             herdr_version: None,
             sessions: vec![],
-            capabilities: vec![],
+            capabilities: vec![crate::proto::CAP_PLACE.into()],
         };
         let (generation, mut outbound) = svc.runner_connected("mac", hello).await;
         let (svc2, s) = (svc.clone(), script.clone());
@@ -325,10 +325,7 @@ async fn naming_a_project_starts_a_session_and_makes_it_current() {
     let label = route::label("switchboard", &s.id, None);
     assert_eq!(
         done,
-        format!(
-            "Started {label} in switchboard, branch sb/{}. Messages that name no project now go to it.",
-            s.id
-        )
+        format!("Started {label} in switchboard. Messages that name no project now go to it.")
     );
     assert_eq!(
         (s.machine_id.as_str(), s.lifecycle),
@@ -477,7 +474,7 @@ async fn use_picks_sessions_and_agents_and_asks_when_ambiguous() {
     // `sessions` numbers what's running, and `use <n>` takes those numbers.
     let listing = reply(&mut r, "sessions").await;
     assert!(
-        listing.contains(&format!("1. {la} · switchboard · sb/{a} · ")),
+        listing.contains(&format!("1. {la} · switchboard · ")),
         "{listing}"
     );
     assert!(
@@ -696,6 +693,7 @@ async fn only_sessions_started_or_followed_here_report_here() {
         request_id: None,
         backend: None,
         space_id: None,
+        place: Default::default(),
     };
     let phone = Caller::new("device:phone");
     let id = rig
@@ -1107,7 +1105,7 @@ async fn nothing_switchboard_does_on_its_own_reads_past_the_visible_screen() {
 }
 
 #[tokio::test]
-async fn stop_keeps_the_worktree_and_refuses_agents_switchboard_didnt_start() {
+async fn stop_leaves_the_folder_and_refuses_agents_switchboard_didnt_start() {
     let rig = Rig::new().await;
     rig.script.agent("switchboard-impl", "idle");
     let mut r = rig.relay();
@@ -1115,7 +1113,7 @@ async fn stop_keeps_the_worktree_and_refuses_agents_switchboard_didnt_start() {
     assert_eq!(
         reply(&mut r, &format!("stop {}", route::label("hub", &id, None))).await,
         format!(
-            "Stopped {}. Its worktree and branch sb/{id} are kept.",
+            "Stopped {}. The project's folder is as it left it.",
             route::label("hub", &id, None)
         )
     );

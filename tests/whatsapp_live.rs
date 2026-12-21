@@ -209,7 +209,6 @@ async fn whatsapp_starts_a_claude_session_and_decides_its_approvals() {
         )
     };
 
-    let worktree = std::sync::Mutex::new(None::<PathBuf>);
     let mut seen = 0;
     let outcome = std::panic::AssertUnwindSafe(async {
         // 1. A message naming the project starts a session and delivers the prompt.
@@ -219,12 +218,8 @@ async fn whatsapp_starts_a_claude_session_and_decides_its_approvals() {
         })
         .await;
         let s = svc.list().await.unwrap().remove(0);
-        *worktree.lock().unwrap() = s.worktree_path.clone().map(PathBuf::from);
         let wt = PathBuf::from(s.worktree_path.clone().unwrap());
-        assert!(
-            started.contains(&format!("branch sb/{}", s.id)),
-            "{started}"
-        );
+        assert!(s.in_place && wt == repo, "{started}");
 
         // 4. Its permission request arrives with a number; approving it runs the tool.
         let note = expect(&transport, &mut seen, "first approval", |t| {
@@ -309,17 +304,6 @@ async fn whatsapp_starts_a_claude_session_and_decides_its_approvals() {
     .catch_unwind()
     .await;
 
-    if let Some(wt) = worktree.lock().unwrap().take() {
-        let _ = Command::new("git")
-            .arg("-C")
-            .arg(&repo)
-            .args(["worktree", "remove", "--force"])
-            .arg(&wt)
-            .status();
-        if let Some(parent) = wt.parent() {
-            let _ = std::fs::remove_dir(parent);
-        }
-    }
     remove_trust_key(&claude_json, &repo);
     hub.shutdown().await;
     if let Err(panic) = outcome {

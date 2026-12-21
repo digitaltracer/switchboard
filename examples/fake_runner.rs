@@ -3,7 +3,8 @@
 //! session reports working, then asks to run `cargo test --workspace`. Of the agents it lists,
 //! the Claude one waits at a question and the Codex one at a permission dialog, until answered.
 //! Three more live in the Herdr app's spaces; `hc/docs` has a long reply and an earlier page.
-//! A start may choose the Herdr app or a terminal.
+//! A start may choose the Herdr app or a terminal, and its folder. `code-reviews` is a space with
+//! no agent in it.
 //!
 //! Usage: cargo run --example fake_runner -- <hub ws url> <machine id> <token>
 
@@ -14,7 +15,9 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use switchboard::proto::{ErrorCode, Event, Op, OwnedSession, ProtoError, StartBackend};
+use switchboard::proto::{
+    ErrorCode, Event, Op, OwnedSession, Place, ProtoError, StartBackend, WorktreeLocation,
+};
 use switchboard::runner::link::{self, Handler, LinkConfig};
 use tokio::sync::mpsc;
 
@@ -166,8 +169,15 @@ impl Handler for Fake {
                 branch,
                 backend,
                 space,
+                place,
                 ..
             } => {
+                let folder = match place {
+                    Some(Place::Folder { folder: Some(f) }) => f,
+                    Some(Place::Worktree { name, .. }) => format!("/tmp/demo-{name}"),
+                    _ => "/tmp/demo".to_owned(),
+                };
+                let branch = Some(branch).filter(|b| !b.is_empty());
                 let herdr_session = match backend {
                     Some(StartBackend::Hc) => {
                         self.in_app
@@ -202,7 +212,7 @@ impl Handler for Fake {
                         .await;
                 });
                 Ok(
-                    json!({ "session_id": session_id, "branch": branch, "worktree_path": "/tmp/fake-worktree",
+                    json!({ "session_id": session_id, "branch": branch, "worktree_path": folder,
                            "workspace_id": "w1", "pane_id": "w1:p1", "herdr_session": herdr_session }),
                 )
             }
@@ -414,6 +424,31 @@ impl Handler for Fake {
                         "space": space(space_id, name), "space_id": space_id}));
                 }
                 Ok(Value::Array(list))
+            }
+            // `code-reviews` holds only a shell, and a folder in no project.
+            Op::Spaces { repos } => {
+                let name = |id: &str, name: &str| {
+                    let names = self.space_names.lock().unwrap();
+                    names.get(id).cloned().unwrap_or_else(|| name.to_owned())
+                };
+                let demo = json!({ "path": "~/work/demo-reviews", "repo": repos.first() });
+                Ok(json!([
+                    { "space_id": "sp-atlas", "name": name("sp-atlas", "atlas-web"), "folders": [demo] },
+                    { "space_id": "sp-ledger", "name": name("sp-ledger", "ledger-api"), "folders": [] },
+                    { "space_id": "sp-reviews", "name": name("sp-reviews", "code-reviews"),
+                      "folders": [demo, { "path": "~/notes" }] },
+                ]))
+            }
+            Op::Places { repos, location } => {
+                let prefix = match location {
+                    WorktreeLocation::Sibling => "~/work/demo-".to_owned(),
+                    WorktreeLocation::Herdr => "~/.herdr/worktrees/demo/".to_owned(),
+                    WorktreeLocation::Folder { path } => format!("{path}/demo-"),
+                };
+                let places = repos.iter().map(
+                    |r| json!({ "repo": r, "folder": "~/work/demo", "worktree_prefix": prefix }),
+                );
+                Ok(Value::Array(places.collect()))
             }
             Op::RenameAgent { agent, name } => {
                 let Some((session, old)) = agent.split_once('/') else {
