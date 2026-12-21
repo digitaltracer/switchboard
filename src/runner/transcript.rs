@@ -185,7 +185,7 @@ pub fn read_page(
     after: Option<u64>,
     before: Option<u64>,
 ) -> io::Result<TranscriptPage> {
-    let mut page = read_with_questions(path, after, before)?;
+    let mut page = read_with_questions(path, after, before, before.is_none())?;
     for item in &mut page.items {
         if matches!(
             item.tool.as_deref(),
@@ -203,6 +203,7 @@ fn read_with_questions(
     path: &Path,
     after: Option<u64>,
     before: Option<u64>,
+    mut need_prompt: bool,
 ) -> io::Result<TranscriptPage> {
     let mut file = File::open(path)?;
     let len = file.metadata()?.len();
@@ -227,7 +228,7 @@ fn read_with_questions(
     // Windows read back from `end`, newest first, until enough is shown.
     let mut parts = Vec::new();
     let (mut hi, mut shown) = (end, 0);
-    while hi > 0 && shown < MIN_SHOWN && end - hi < MAX_SCAN {
+    while hi > 0 && end - hi < MAX_SCAN && shown < MAX_ITEMS && (shown < MIN_SHOWN || need_prompt) {
         let lo = hi.saturating_sub(WINDOW);
         // One byte early, to tell whether `lo` starts a line.
         let from = lo.saturating_sub(1);
@@ -242,6 +243,9 @@ fn read_with_questions(
         match first {
             Some(s) if s < hi => {
                 let items = parse(lines(s, &buf[(s - from) as usize..]));
+                if items.iter().any(|(_, i)| i.kind == "user") {
+                    need_prompt = false;
+                }
                 shown += items.iter().filter(|(_, i)| i.text.is_some()).count();
                 parts.push(items);
                 hi = s;
@@ -274,7 +278,7 @@ pub struct LoggedOption {
 
 /// Keep only masked display fields from the latest unresolved call, before transcript clipping.
 pub fn pending_call(path: &Path) -> Option<PendingCall> {
-    let page = read_with_questions(path, None, None).ok()?;
+    let page = read_with_questions(path, None, None, false).ok()?;
     let last = page.items.iter().rev().find(|i| i.kind == "tool")?;
     if last.done {
         return None;

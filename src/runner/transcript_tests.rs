@@ -180,6 +180,22 @@ fn claude_pastes_survive_the_queue_live_reads_and_reopening() {
 }
 
 #[test]
+fn the_latest_page_includes_the_prompt_before_a_long_run_of_steps() {
+    let mut text = user("first", json!("try it"));
+    text.push_str(&screenshot("t1"));
+    text.push_str(&screenshot("t2"));
+    for i in 0..MIN_SHOWN {
+        text.push_str(&assistant(
+            &format!("a{i}"),
+            json!([{"type":"text","text":"working"}]),
+        ));
+    }
+    let (_d, path) = log(&text);
+    let latest = read_page(&path, None, None).unwrap();
+    assert_eq!(latest.items[0].text.as_deref(), Some("try it"));
+}
+
+#[test]
 fn pages_continue_after_and_go_back_before_on_line_boundaries() {
     let text = conversation();
     let (_d, path) = log(&text);

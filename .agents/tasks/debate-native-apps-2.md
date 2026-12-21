@@ -445,4 +445,4 @@ Chosen from the design canvas's options A to E, on iOS and Android alike.
 
 ## As built (2026-12-21)
 
-- Claude wraps some multiline prompts in `pasted_content`, with the id repeated in the closing tag. The runner strips the wrapper for ordinary, queued and mid-turn prompts.
+- Claude wraps some multiline prompts in `pasted_content`, with the id repeated in the closing tag. The runner strips the wrapper for ordinary, queued and mid-turn prompts. The latest page looks back for the most recent prompt within the existing 16 MiB and 300-item limits.
