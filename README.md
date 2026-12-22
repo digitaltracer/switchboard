@@ -47,6 +47,8 @@ Your code, sessions and secrets stay on your machine. The only shared piece is a
 | MCP and OAuth for bots | Planned |
 | Changed files per session in the app | Built |
 | Rename a space or an agent from the app; start a session inside an existing Herdr app space | Built; starting into an existing space not yet seen with the real Herdr app |
+| Images from an agent's conversation (screenshots, files it opened) in the Conversation tab, off until you turn them on | Built |
+| Send up to 4 photos with a message to a running agent, shrunk and with their location removed | Built |
 | Start in any Herdr app space, with or without agents in it, in a folder open there or a new worktree; Settings chooses where worktrees go | Built; not yet seen with the real Herdr app |
 | Close one of your own Herdr app agents from the app (its pane closes; worktree and branch stay) | Built; not yet seen with the real Herdr app |
 | Live screen and full diff view in the app | Planned |
@@ -96,7 +98,7 @@ The iOS app builds with plain `xcodebuild`. See `apps/ios/README.md`.
 - **Herdr app.** Agents in the Herdr app (herdr-core) are listed beside Herdr's as `hc/<name>`. New sessions start there when its core answers; set `new_sessions = "herdr"` or `"hc"` under `[machines.local]` (or in `runner.toml`) to choose one always. Switchboard only dials the core and never starts or stops it.
 - **Claude's mode.** Claude Code starts in auto mode. Set `claude_permission_mode = "acceptEdits"` under a machine's `[machines.local]` (or in `runner.toml`) to have every shell command and tool call ask you instead. A project's `deny_patterns` are checked before every tool call in either mode.
 - **App approvals are signed.** They need a signature from a device key protected by Face ID or a passcode. Each front door's right to approve can be turned off in `hub.toml`.
-- **Secrets are masked.** That covers everything that leaves the machine: approvals, terminal output, notifications and WhatsApp messages. Raw tool input is never stored.
+- **Secrets are masked.** That covers everything that leaves the machine: approvals, terminal output, notifications and WhatsApp messages. Raw tool input is never stored. Images are the exception: they can't be masked, so they go only to your paired phones, and only once you turn them on.
 - **No keystrokes into agents,** except one narrow, deny-only fallback for Codex.
 - **Worktrees with uncommitted or unmerged work are never deleted,** and nor is any folder Switchboard didn't make.
 - **Only allowlisted repositories** can be used.

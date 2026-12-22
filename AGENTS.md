@@ -16,6 +16,7 @@ Each of these has tests. Keep them passing, and add tests when you touch the are
 
 - **Fail closed.** An approval that is unanswered, expired, or interrupted by a runner, hub or hook-helper loss ends in deny. Replaying a decision returns the recorded outcome and does nothing else.
 - **Mask everything that leaves the machine** with `src/redact.rs`. That covers API responses, approvals, terminal output, push text and WhatsApp messages. Never store unmasked tool input.
+  - **The one exception, the owner's decision (2026-12-22): pictures from an agent's conversation.** They can't be masked. They go only to paired phones over the app API, only once turned on in Settings (off by default), and never to WhatsApp, bots, push or the relay in the clear. The hub and the phones keep them in memory only. The text masking still runs on the frames that carry them: `src/runner/images.rs` sends the data in a form no rule matches, so don't add a bypass.
 - **Keystrokes.** Only `src/runner/codex.rs` and `src/runner/dialogs.rs` send keys to an agent, and only keys built from a dialog recognised by its layout (title, footer, option rows and selection marker) by a recogniser in `src/agents/`. Recognition doesn't depend on the CLI's version: Claude Code and Codex update themselves, and a screen that doesn't match is shown read-only. The captured screens under `tests/fixtures/` are regression tests; capture new ones when a CLI's layout changes.
   - **What may be sent:**
     - Codex's restricted-startup Enter and its permission-deny Esc.
@@ -81,6 +82,7 @@ Each test file's header says what it needs.
   - `relay_link.rs` is the link to the relay.
   - `live.rs` keeps each phone's lock-screen card current; `src/live.rs` builds the board and
     seals it to the device's live key, so pushes carry only ciphertext.
+  - `images.rs` (under `service.rs`) passes a picture to a paired phone, once the owner has turned them on.
   - `places.rs` (under `service.rs`) is the worktree setting, each project's folders and the Herdr
     app's spaces.
   - `away.rs` (under `service.rs`) is "while you were away": recorded agent events, and the
@@ -94,6 +96,8 @@ Each test file's header says what it needs.
   - `manage.rs` renames an agent, a space or a session's tab when the owner asks from the phone: one API call, or one compare-and-set write of a `name` in the app's layout. It also closes an agent Switchboard didn't start in the Herdr app (`terminal.kill`, then `terminal.rm`), leaving worktrees alone. It sends no keys.
   - `sessions.rs` covers the folder a session works in and the agent lifecycle. `places.rs` has the rules for folders and where new worktrees go.
   - `hooks.rs` is the hook endpoint.
+  - `images.rs` lists the pictures in a conversation's log and reads one by its id.
+  - `uploads.rs` keeps pictures the owner sends from a phone, in the runner's state folder for a week, and names their paths in the message.
   - `codex.rs` and `dialogs.rs` are the only key paths: Codex's own startup and deny keys, and the owner's chosen option on a recognised dialog.
   - `diff.rs` is the read-only diff of a session's changed file; `summary.rs` runs the
     opt-in `claude -p` summary with every tool, setting, hook and MCP server off.
