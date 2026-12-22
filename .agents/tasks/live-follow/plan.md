@@ -496,3 +496,5 @@ Add a Check: on macOS, appending to a log held open by another handle ends the w
 ## As built (2026-12-21)
 
 On iOS, a successful send restarts the conversation read for that destination. Opening Conversation, returning to the foreground and pulling to refresh also fetch the latest page without waiting. Older pages stay when the new page overlaps a known message. A late poll cannot rewind the cursor or restore a stale queue. Screen reads run separately.
+
+On Android the same since 2026-12-22, with pull to refresh on the Conversation tab.

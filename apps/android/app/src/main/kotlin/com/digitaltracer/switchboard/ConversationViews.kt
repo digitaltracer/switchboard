@@ -61,6 +61,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -124,7 +125,6 @@ import com.digitaltracer.switchboard.core.Turns
 import com.digitaltracer.switchboard.core.UnavailableBackoff
 import kotlin.math.min
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -166,26 +166,23 @@ class ConversationModel(val source: ConversationSource, private val drawsTermina
 
     /** Wakes the screen loop when the screen is shown. */
     private val screenBell = Bell()
-    private val backoff = UnavailableBackoff()
+    private var refreshId = 0
 
-    /**
-     * Follows until cancelled or the app leaves the foreground: the conversation as the hub sends
-     * more of it, and the screen each second while it's shown or standing in.
-     */
-    suspend fun follow(model: AppModel) {
-        coroutineScope {
-            launch {
-                Follow.repeating(going = { model.foreground && !ended }) {
-                    val ok = model.hub?.let { refresh(it, wait = true) } ?: false
-                    delay(backoff.extraMs(unavailable != null))
-                    ok
-                }
-            }
-            launch {
-                Follow.screens(screenBell, { Follow.readsScreen(drawsTerminal, wantsTerminal, unavailable != null) }, { model.foreground && !ended }) {
-                    model.hub?.let { loadTerminal(it) } ?: false
-                }
-            }
+    /** Start with the latest page on open, wake and send, then follow its cursor. */
+    suspend fun followConversation(model: AppModel) {
+        val backoff = UnavailableBackoff()
+        var wait = false
+        Follow.repeating(going = { model.foreground && !ended }) {
+            val ok = model.hub?.let { refresh(it, wait) } ?: false
+            wait = ok
+            delay(backoff.extraMs(unavailable != null))
+            ok
+        }
+    }
+
+    suspend fun followScreen(model: AppModel) {
+        Follow.screens(screenBell, { Follow.readsScreen(drawsTerminal, wantsTerminal, unavailable != null) }, { model.foreground && !ended }) {
+            model.hub?.let { loadTerminal(it) } ?: false
         }
     }
 
@@ -197,22 +194,26 @@ class ConversationModel(val source: ConversationSource, private val drawsTermina
 
     /** False when it should be tried again later rather than at once. */
     suspend fun refresh(hub: Hub, wait: Boolean = false): Boolean {
+        if (ended) return false
+        if (!wait) refreshId++
+        val id = refreshId
+        val cursor = conversation.end
+        val after = if (wait && conversation.isLoaded) cursor else null
+        // Another read got there first, so this one's answer is old.
+        fun stale() = id != refreshId || cursor != conversation.end
         val wasAvailable = unavailable == null
         try {
-            conversation = if (conversation.isLoaded) {
-                val after = conversation.end
-                // Fetched first, so what changed during the wait (an earlier page) isn't overwritten.
-                val page = Follow.page(hub, source, after, null, wait)
-                conversation.append(page, askedAfter = after)
-            } else {
-                Conversation.of(Follow.page(hub, source, null, null))
-            }
+            // Fetched first, so what changed during the wait (an earlier page) isn't overwritten.
+            val page = Follow.page(hub, source, after, null, wait)
+            if (stale() || ended) return true
+            conversation = if (after != null) conversation.append(page, askedAfter = after) else conversation.refresh(page)
             unavailable = null
             error = null
             return true
         } catch (e: CancellationException) {
             throw e
         } catch (e: HubError) {
+            if (stale()) return true
             when (e.code) {
                 "session_not_running" -> ended = true
                 // A hub older than this app has no conversations to give.
@@ -221,6 +222,7 @@ class ConversationModel(val source: ConversationSource, private val drawsTermina
                 else -> error = e.message
             }
         } catch (e: Exception) {
+            if (stale()) return true
             error = e.message
         }
         // The screen stands in for a conversation there's none of.
@@ -349,50 +351,63 @@ fun ConversationFeed(model: AppModel, convo: ConversationModel, speaker: String,
     // Away from the latest row, a button brings you back to it.
     val away by remember { derivedStateOf { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index?.let { it < list.layoutInfo.totalItemsCount - 1 } ?: false } }
     val scope = rememberCoroutineScope()
+    var refreshing by remember { mutableStateOf(false) }
     // Another phone may have turned them on or off.
     LaunchedEffect(convo) { model.pictures.load(model.hub) }
     val strip: @Composable (List<ImageRef>) -> Unit = { PictureStrip(model, convo.source, it) }
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(
-            Modifier.fillMaxSize().testTag("conversation"),
-            state = list,
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        PullToRefreshBox(
+            refreshing,
+            {
+                scope.launch {
+                    refreshing = true
+                    model.hub?.let { convo.refresh(it) }
+                    refreshing = false
+                }
+            },
+            Modifier.fillMaxSize(),
         ) {
-            if (convo.conversation.hasEarlier) {
-                item {
-                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                        if (convo.loadingEarlier) {
-                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                        } else {
-                            Text("Show earlier messages", Modifier.clickable(onClick = loadEarlier).padding(12.dp), style = Type.sub.copy(fontWeight = FontWeight.Medium), color = palette.ac)
+            LazyColumn(
+                Modifier.fillMaxSize().testTag("conversation"),
+                state = list,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (convo.conversation.hasEarlier) {
+                    item {
+                        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                            if (convo.loadingEarlier) {
+                                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                            } else {
+                                Text("Show earlier messages", Modifier.clickable(onClick = loadEarlier).padding(12.dp), style = Type.sub.copy(fontWeight = FontWeight.Medium), color = palette.ac)
+                            }
+                            convo.earlierError?.let { Note("Couldn't load earlier messages: $it", color = palette.warn) }
                         }
-                        convo.earlierError?.let { Note("Couldn't load earlier messages: $it", color = palette.warn) }
                     }
                 }
-            }
-            val error = convo.error
-            val why = convo.unavailable
-            if (convo.ended) {
-                item { StateRow("This session has ended, so there's nothing more to show.") }
-            } else if (why != null) {
-                item { StateRow("No conversation to show ($why). Its screen is under Screen.") }
-            } else if (!convo.conversation.isLoaded) {
-                item {
-                    if (error != null) {
-                        Waiting(Icons.Outlined.ErrorOutline, "Couldn't load the conversation: $error", busy = false, Modifier.fillMaxWidth().padding(top = 40.dp))
-                    } else {
-                        ConversationSkeleton()
+                val error = convo.error
+                val why = convo.unavailable
+                if (convo.ended) {
+                    item { StateRow("This session has ended, so there's nothing more to show.") }
+                } else if (why != null) {
+                    item { StateRow("No conversation to show ($why). Its screen is under Screen.") }
+                } else if (!convo.conversation.isLoaded) {
+                    item {
+                        if (error != null) {
+                            Waiting(Icons.Outlined.ErrorOutline, "Couldn't load the conversation: $error", busy = false, Modifier.fillMaxWidth().padding(top = 40.dp))
+                        } else {
+                            ConversationSkeleton()
+                        }
                     }
+                } else if (items.isEmpty()) {
+                    item { Waiting(Icons.Outlined.Forum, "Nothing said yet.", busy = false, Modifier.fillMaxWidth().padding(top = 40.dp)) }
                 }
-            } else if (items.isEmpty()) {
-                item { Waiting(Icons.Outlined.Forum, "Nothing said yet.", busy = false, Modifier.fillMaxWidth().padding(top = 40.dp)) }
-            }
-            items(Turns.entries(items), key = { it.id }) { EntryRow(it, speaker, strip) }
-            if (convo.conversation.isLoaded) {
-                status?.let { s -> item { StatusLine(s) } }
-                items(queued, key = { it.id }) { QueuedRow(it, speaker) }
-                error?.let { e -> item { Note(e, color = palette.warn) } }
+                items(Turns.entries(items), key = { it.id }) { EntryRow(it, speaker, strip) }
+                if (convo.conversation.isLoaded) {
+                    status?.let { s -> item { StatusLine(s) } }
+                    items(queued, key = { it.id }) { QueuedRow(it, speaker) }
+                    error?.let { e -> item { Note(e, color = palette.warn) } }
+                }
             }
         }
         AnimatedVisibility(away, Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp), enter = fadeIn() + scaleIn(initialScale = 0.8f), exit = fadeOut() + scaleOut(targetScale = 0.8f)) {

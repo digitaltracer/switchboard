@@ -184,10 +184,15 @@ fun AgentScreen(model: AppModel, voice: Voice, listen: Listen, source: Conversat
             }
         }
     }
-    LaunchedEffect(source, model.wakes, model.foreground) { if (model.foreground) convo.follow(model) }
+    val lastSend = (sessionId ?: agentRef?.let { AppModel.saidKey(agentTarget(it.machine, it.name, title)) })?.let { model.said[it]?.at }
+    LaunchedEffect(source, model.wakes, model.foreground, lastSend) { if (model.foreground) convo.followConversation(model) }
+    LaunchedEffect(source, model.wakes, model.foreground) { if (model.foreground) convo.followScreen(model) }
     // Opened from a notification, before any list asked for each agent's model.
     LaunchedEffect(source) { if (model.tileLines == null) model.refreshAgents(activity = true) }
-    LaunchedEffect(tab) { convo.showTerminal(tab == AgentTab.Screen) }
+    LaunchedEffect(tab) {
+        convo.showTerminal(tab == AgentTab.Screen)
+        if (tab == AgentTab.Conversation && model.foreground && convo.conversation.isLoaded) model.hub?.let { convo.refresh(it) }
+    }
     LaunchedEffect(watch, model.wakes, model.foreground) { if (model.foreground) watch?.follow(model) }
     // Its status chip: only home refreshes agents otherwise.
     LaunchedEffect(source, model.wakes, model.foreground) {

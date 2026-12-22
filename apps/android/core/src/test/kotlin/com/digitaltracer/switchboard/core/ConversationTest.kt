@@ -52,6 +52,36 @@ class ConversationTest {
     }
 
     @Test
+    fun aFreshTailRepairsAMissedMessageAndAnOldPollCannotUndoIt() {
+        var c = Conversation.of(page("""
+            {"start":100,"end":400,"items":[
+              {"id":"first","kind":"user","text":"first","done":false,"failed":false},
+              {"id":"last","kind":"assistant","text":"last","done":false,"failed":false}]}
+        """))
+        c = c.prepend(page("""
+            {"start":0,"end":100,"items":[{"id":"earlier","kind":"user","text":"earlier","done":false,"failed":false}]}
+        """), askedBefore = 100)
+        c = c.refresh(page("""
+            {"start":100,"end":500,"items":[
+              {"id":"first","kind":"user","text":"first","done":false,"failed":false},
+              {"id":"missed","kind":"user","text":"mid-turn","done":false,"failed":false},
+              {"id":"last","kind":"assistant","text":"last","done":false,"failed":false}],
+             "queued":[{"id":"q","kind":"user","text":"next","done":false,"failed":false}]}
+        """))
+        c = c.append(page("""{"start":400,"end":400,"items":[]}"""), askedAfter = 400)
+        assertEquals(500L to 0L, c.end to c.start)
+        assertEquals(listOf("q"), c.queued.map { it.id })
+        assertEquals(listOf("earlier", "first", "missed", "last"), c.items.map { it.id })
+
+        c = c.refresh(page("""
+            {"start":200,"end":600,"items":[{"id":"other","kind":"user","text":"another log","done":false,"failed":false}]}
+        """))
+        assertEquals(200L, c.start)
+        assertEquals(listOf("other"), c.items.map { it.id })
+        assertTrue(c.queued.isEmpty())
+    }
+
+    @Test
     fun anEarlierPageForAConversationSinceReplacedIsDropped() {
         var c = Conversation.of(page("""
             {"start":500,"end":900,"items":[{"id":"u1","kind":"user","text":"fix it","done":false,"failed":false}]}

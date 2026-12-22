@@ -32,9 +32,21 @@ data class Conversation(
             if (new.text != null) new else old.copy(output = new.output, done = new.done, failed = new.failed, images = new.images)
     }
 
+    /** Re-read the latest page without losing older messages. Only splice at a known item. */
+    fun refresh(page: Transcript): Conversation {
+        if (start == null || start >= page.start || page.start >= end || end > page.end) return of(page)
+        val first = page.items.firstOrNull { it.text != null } ?: return of(page)
+        val overlap = items.indexOfFirst { it.id == first.id }
+        if (overlap < 0) return of(page)
+        return copy(items = items.take(overlap), end = page.end, queued = page.queued.orEmpty()).merge(page.items, atFront = false)
+    }
+
     /** A page asked for after [end]. One that doesn't start there skipped some, so it replaces. */
-    fun append(page: Transcript, askedAfter: Long): Conversation =
-        if (page.start != askedAfter) of(page) else copy(end = page.end, queued = page.queued.orEmpty()).merge(page.items, atFront = false)
+    fun append(page: Transcript, askedAfter: Long): Conversation = when {
+        end != askedAfter -> this
+        page.start != askedAfter -> of(page)
+        else -> copy(end = page.end, queued = page.queued.orEmpty()).merge(page.items, atFront = false)
+    }
 
     /**
      * A page asked for before [start]. Dropped when the conversation was replaced meanwhile, as
