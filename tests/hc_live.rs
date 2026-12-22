@@ -471,6 +471,7 @@ async fn an_outside_claude_on_core_is_prompted_answered_denied_and_seen_to_end()
                     text: format!(
                         "Use your Bash tool to run exactly: touch {file} . Nothing else."
                     ),
+                    images: vec![],
                 })
                 .await
                 .unwrap();
@@ -581,6 +582,7 @@ async fn an_outside_claude_on_core_has_a_group_of_questions_answered_one_by_one(
             .handle(Op::PromptAgent {
                 agent: agent.into(),
                 text: format!("Use the AskUserQuestion tool once with {GROUP}"),
+                images: vec![],
             })
             .await
             .unwrap();
@@ -658,6 +660,7 @@ async fn an_outside_claude_on_core_has_a_question_with_previews_answered() {
                        each a one-sentence description and a preview field holding an \
                        8-line ASCII-art mockup of a card. Do nothing else."
                     .into(),
+                images: vec![],
             })
             .await
             .unwrap();
@@ -730,6 +733,7 @@ async fn an_outside_codex_on_core_has_a_group_of_questions_answered_one_by_one()
                 let op = Op::PromptAgent {
                     agent: agent.into(),
                     text: text.clone(),
+                    images: vec![],
                 };
                 match l.sessions.handle(op).await {
                     Ok(v) => break v,

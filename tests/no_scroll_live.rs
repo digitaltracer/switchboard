@@ -166,6 +166,7 @@ async fn automatic_reads_leave_a_full_screen_agent_still() {
         .handle(Op::PromptAgent {
             agent: agent.clone(),
             text: "Reply with the single word: ok".into(),
+            images: vec![],
         })
         .await
         .unwrap();

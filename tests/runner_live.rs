@@ -109,6 +109,7 @@ impl Live {
         let op = switchboard::proto::Op::Prompt {
             session_id: session_id.into(),
             text: text.into(),
+            images: vec![],
         };
         self.sessions.handle(op).await.unwrap();
     }

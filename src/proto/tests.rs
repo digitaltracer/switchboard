@@ -103,6 +103,7 @@ fn every_frame_round_trips() {
             op: Op::PromptAgent {
                 agent: "switchboard-impl".into(),
                 text: "status?".into(),
+                images: vec![],
             },
         }),
         Frame::Event(Event::NamedAgentStatus {
@@ -120,7 +121,8 @@ fn agent_ops_and_outcomes() {
     assert!(
         Op::PromptAgent {
             agent: "a".into(),
-            text: "t".into()
+            text: "t".into(),
+            images: vec![],
         }
         .is_mutating()
     );

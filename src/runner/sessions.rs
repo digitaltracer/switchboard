@@ -20,7 +20,8 @@ use super::herdrs::{Herdrs, qualified, split_qualified};
 use super::hooks::{DecideError, HookHub};
 use super::logcache::{self, LogCache};
 use super::logwatch::{self, Found, LogWatch};
-use super::{places, skills, transcript};
+use super::uploads::Uploads;
+use super::{images, places, skills, transcript};
 use crate::agents::{claude, codex, hook_command};
 use crate::cli::Agent;
 use crate::herdr::types::{
@@ -30,7 +31,7 @@ use crate::herdr::types::{
 use crate::herdr::{Client, HerdrError};
 use crate::hook::wire::SecretFile;
 use crate::proto::{
-    ErrorCode, Event, Op, OwnedSession, Place, ProtoError, SpaceInfo, TranscriptPage,
+    ErrorCode, Event, ImageData, Op, OwnedSession, Place, ProtoError, SpaceInfo, TranscriptPage,
 };
 pub use core_start::{CoreStarts, LAUNCHER, SESSION_LABEL};
 
@@ -570,7 +571,22 @@ impl Sessions {
             Op::RenameSessionTab { session_id, name } => {
                 self.rename_session_tab(&session_id, &name).await
             }
-            Op::Prompt { session_id, text } => self.prompt(&session_id, &text).await,
+            Op::Prompt {
+                session_id,
+                text,
+                images,
+            } => {
+                let text = self.with_images(text, &images)?;
+                self.prompt(&session_id, &text).await
+            }
+            Op::PutImage { data } => {
+                let uploads = self.uploads();
+                tokio::task::spawn_blocking(move || uploads.put(&data))
+                    .await
+                    .map_err(|e| err(ErrorCode::Internal, e.to_string()))?
+                    .map(|name| json!({ "name": name }))
+                    .map_err(|e| err(ErrorCode::BadRequest, e))
+            }
             Op::Read { session_id, lines } => self.read(&session_id, lines).await,
             Op::Decide {
                 session_id,
@@ -639,7 +655,12 @@ impl Sessions {
                 }
                 Ok(out)
             }
-            Op::PromptAgent { agent, text } => {
+            Op::PromptAgent {
+                agent,
+                text,
+                images,
+            } => {
+                let text = self.with_images(text, &images)?;
                 let (server, name, owned) = self.resolve_agent(&agent);
                 // A session's prompts go through its own op, which the hub records and audits.
                 if owned.is_some() {
@@ -664,6 +685,7 @@ impl Sessions {
                 before,
                 wait_ms,
             } => self.transcript(&agent, after, before, wait_ms).await,
+            Op::Image { agent, id } => self.image(&agent, id).await,
             Op::Skills { agent } => self.skills(&agent).await,
             Op::Changes { session_id } => {
                 let s = self.session(&session_id)?;
@@ -758,6 +780,51 @@ impl Sessions {
         .map_err(|e| err(ErrorCode::Internal, e.to_string()))??;
         self.name_senders(&mut page);
         Ok(serde_json::to_value(page).expect("serializes"))
+    }
+
+    fn uploads(&self) -> Uploads {
+        Uploads::new(&self.cfg.state_dir)
+    }
+
+    /// The message with its pictures' paths; refused, with nothing sent, when one is gone.
+    fn with_images(&self, text: String, images: &[String]) -> Result<String, ProtoError> {
+        if images.is_empty() {
+            return Ok(text);
+        }
+        self.uploads().message(&text, images).ok_or_else(|| {
+            err(
+                ErrorCode::NotFound,
+                "a picture is no longer on the machine; attach it again",
+            )
+        })
+    }
+
+    /// One picture from an agent's log, or one the owner sent it, by the id its conversation
+    /// listed.
+    async fn image(&self, agent: &str, id: String) -> Result<Value, ProtoError> {
+        let path = self.find_log(agent).await?.log;
+        let uploads = self.uploads();
+        let found = tokio::task::spawn_blocking(move || match uploads.read(&id) {
+            Some(sent) => Ok(Some(sent)),
+            None => images::read(&path, &id),
+        })
+        .await
+        .map_err(|e| err(ErrorCode::Internal, e.to_string()))?
+        .map_err(|e| err(ErrorCode::Internal, format!("reading the picture: {e}")))?;
+        let (media_type, data) = found.ok_or_else(|| {
+            err(
+                ErrorCode::NotFound,
+                "that picture is no longer in the agent's log",
+            )
+        })?;
+        if data.len() as u64 * 3 / 4 > images::MAX_BYTES {
+            return Err(err(
+                ErrorCode::BadRequest,
+                "this picture is too large to send",
+            ));
+        }
+        let data = images::wire(&data);
+        Ok(serde_json::to_value(ImageData { media_type, data }).expect("serializes"))
     }
 
     /// Names each message another terminal sent by that terminal, where this machine's core knows it.

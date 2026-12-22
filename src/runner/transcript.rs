@@ -16,7 +16,8 @@ use std::time::SystemTime;
 use regex::Regex;
 use serde_json::Value;
 
-use crate::proto::{TranscriptItem, TranscriptPage};
+use super::{images, uploads};
+use crate::proto::{ImageRef, TranscriptItem, TranscriptPage};
 
 /// The most of the log one page reads.
 pub const WINDOW: u64 = 1 << 20;
@@ -214,13 +215,17 @@ fn read_with_questions(
         // At most a window on, so a big growth comes in pieces that each start where the last ended.
         let buf = read_range(&mut file, a, len.min(a + WINDOW))?;
         // A last line still being written is left for the next page.
+        let long;
         let (end, body) = match buf.iter().rposition(|&b| b == b'\n') {
             Some(i) => (a + i as u64 + 1, &buf[..=i]),
-            // The line at `after` is longer than a window; it's skipped unread.
-            None => (
-                line_end(&mut file, a + buf.len() as u64, len)?.unwrap_or(a),
-                &[][..],
-            ),
+            // The line at `after` is longer than a window.
+            None => match line_end(&mut file, a + buf.len() as u64, len)? {
+                Some(end) => {
+                    long = long_line(&mut file, a, end)?;
+                    (end, &long[..])
+                }
+                None => (a, &[][..]),
+            },
         };
         let items = parse(lines(a, body));
         // A busy live page must stop before the next line, never trim messages off the front.
@@ -257,9 +262,14 @@ fn read_with_questions(
                 parts.push(items);
                 hi = s;
             }
-            // The line ending at `hi` is longer than a window, as request copies can be; it's
-            // skipped unread and the page reads on from its start.
-            _ => hi = line_start(&mut file, lo)?,
+            // The line ending at `hi` is longer than a window.
+            _ => {
+                let s = line_start(&mut file, lo)?;
+                let items = parse(lines(s, &long_line(&mut file, s, hi)?));
+                shown += items.iter().filter(|(_, i)| i.text.is_some()).count();
+                parts.push(items);
+                hi = s;
+            }
         }
     }
     Ok(trimmed(hi, end, join(parts.into_iter().rev().flatten())))
@@ -390,6 +400,7 @@ pub fn queued_items(queue: &[Waiting]) -> Vec<TranscriptItem> {
                 removed: None,
                 ends_turn: false,
                 from: m.from,
+                images: m.images,
             })
         })
         .collect()
@@ -497,6 +508,7 @@ fn join(items: impl IntoIterator<Item = (u64, TranscriptItem)>) -> Vec<(u64, Tra
             } else if let Some(&i) = calls.get(&item.id) {
                 let t = &mut out[i].1;
                 (t.output, t.done, t.failed) = (item.output, true, item.failed);
+                t.images = item.images;
                 continue;
             }
         }
@@ -519,7 +531,19 @@ fn trimmed(mut start: u64, end: u64, mut items: Vec<(u64, TranscriptItem)>) -> T
     }
 }
 
-fn read_range(file: &mut File, lo: u64, hi: u64) -> io::Result<Vec<u8>> {
+/// A line longer than a window, when it's a message, as one with pictures can be; empty for
+/// anything else, such as a request copy, which is skipped by its first bytes.
+fn long_line(file: &mut File, start: u64, end: u64) -> io::Result<Vec<u8>> {
+    let head = read_range(file, start, end.min(start + 4096))?;
+    let head = String::from_utf8_lossy(&head);
+    let message = ["\"type\":\"user\"", "\"type\":\"response_item\""];
+    match end - start <= images::MAX_LINE && message.iter().any(|t| head.contains(t)) {
+        true => read_range(file, start, end),
+        false => Ok(Vec::new()),
+    }
+}
+
+pub(super) fn read_range(file: &mut File, lo: u64, hi: u64) -> io::Result<Vec<u8>> {
     file.seek(SeekFrom::Start(lo))?;
     let mut buf = Vec::with_capacity((hi - lo) as usize);
     file.take(hi - lo).read_to_end(&mut buf)?;
@@ -527,7 +551,7 @@ fn read_range(file: &mut File, lo: u64, hi: u64) -> io::Result<Vec<u8>> {
 }
 
 /// Just past the first line end at or after `pos`, if one comes before `len`.
-fn line_end(file: &mut File, mut pos: u64, len: u64) -> io::Result<Option<u64>> {
+pub(super) fn line_end(file: &mut File, mut pos: u64, len: u64) -> io::Result<Option<u64>> {
     while pos < len {
         let hi = len.min(pos + 64 * 1024);
         if let Some(i) = read_range(file, pos, hi)?.iter().position(|&b| b == b'\n') {
@@ -539,7 +563,7 @@ fn line_end(file: &mut File, mut pos: u64, len: u64) -> io::Result<Option<u64>> 
 }
 
 /// The start of the line `pos` falls in; `pos` itself when a line starts there.
-fn line_start(file: &mut File, pos: u64) -> io::Result<u64> {
+pub(super) fn line_start(file: &mut File, pos: u64) -> io::Result<u64> {
     let mut hi = pos;
     while hi > 0 {
         let lo = hi.saturating_sub(64 * 1024);
@@ -600,6 +624,12 @@ fn parse<'a>(lines: impl IntoIterator<Item = (u64, &'a str)>) -> Vec<(u64, Trans
             removed: None,
             ends_turn: false,
             from: None,
+            images: Vec::new(),
+        };
+        let images = images::refs(&d, offset);
+        let images_of = |block: usize| -> Vec<ImageRef> {
+            let mine = images.iter().filter(|(b, _)| *b == block);
+            mine.map(|(_, r)| r.clone()).collect()
         };
         let queued = queued_prompt(&d);
         let content = queued.or_else(|| d.pointer("/message/content"));
@@ -646,13 +676,18 @@ fn parse<'a>(lines: impl IntoIterator<Item = (u64, &'a str)>) -> Vec<(u64, Trans
                                     offset,
                                     TranscriptItem {
                                         from: m.from,
+                                        images: m.images,
                                         ..item(id, m.kind, clip(&m.text, MAX_TEXT))
                                     },
                                 ));
                             }
                         }
                         Some("image") => {
-                            out.push((offset, item(id, "note", "Attached an image.".into())))
+                            let note = TranscriptItem {
+                                images: images_of(i),
+                                ..item(id, "note", "Attached an image.".into())
+                            };
+                            out.push((offset, note))
                         }
                         Some("tool_result") => {
                             let call = b
@@ -663,9 +698,10 @@ fn parse<'a>(lines: impl IntoIterator<Item = (u64, &'a str)>) -> Vec<(u64, Trans
                             let failed =
                                 b.get("is_error").and_then(Value::as_bool).unwrap_or(false);
                             match calls.get(call) {
-                                Some(&i) => {
-                                    let t = &mut out[i].1;
+                                Some(&at) => {
+                                    let t = &mut out[at].1;
                                     (t.output, t.done, t.failed) = (Some(output), true, failed);
+                                    t.images = images_of(i);
                                 }
                                 // Its call is on an earlier page; the phone joins them.
                                 None => out.push((
@@ -675,6 +711,7 @@ fn parse<'a>(lines: impl IntoIterator<Item = (u64, &'a str)>) -> Vec<(u64, Trans
                                         done: true,
                                         failed,
                                         text: None,
+                                        images: images_of(i),
                                         ..item(call.into(), "tool", String::new())
                                     },
                                 )),
@@ -797,7 +834,9 @@ fn codex(
         removed: None,
         ends_turn: false,
         from: None,
+        images: Vec::new(),
     };
+    let images = images::refs(d, offset);
     match s("type") {
         Some("message") => {
             let Some(Value::Array(blocks)) = p.get("content") else {
@@ -811,6 +850,7 @@ fn codex(
                         kind: "assistant",
                         text: text.trim().to_owned(),
                         from: None,
+                        images: Vec::new(),
                     }),
                     _ => None,
                 };
@@ -818,7 +858,24 @@ fn codex(
                     let item = TranscriptItem {
                         ends_turn: m.kind == "assistant" && s("phase") == Some("final_answer"),
                         from: m.from,
+                        images: m.images,
                         ..new(format!("{id}:{i}"), m.kind, Some(clip(&m.text, MAX_TEXT)))
+                    };
+                    out.push((offset, item));
+                }
+                let attached: Vec<ImageRef> = images
+                    .iter()
+                    .filter(|(b, _)| *b == i && s("role") == Some("user"))
+                    .map(|(_, r)| r.clone())
+                    .collect();
+                if !attached.is_empty() {
+                    let item = TranscriptItem {
+                        images: attached,
+                        ..new(
+                            format!("{id}:{i}"),
+                            "note",
+                            Some("Attached an image.".into()),
+                        )
                     };
                     out.push((offset, item));
                 }
@@ -857,15 +914,17 @@ fn codex(
         Some("custom_tool_call_output" | "function_call_output") => {
             let call = s("call_id").unwrap_or_default().to_owned();
             let output = clip(&codex_output(p.get("output")), MAX_OUTPUT);
+            let images = images.into_iter().map(|(_, r)| r).collect();
             match calls.get(&call) {
                 Some(&i) => {
                     let t = &mut out[i].1;
-                    (t.output, t.done) = (Some(output), true);
+                    (t.output, t.done, t.images) = (Some(output), true, images);
                 }
                 None => {
                     let item = TranscriptItem {
                         output: Some(output),
                         done: true,
+                        images,
                         ..new(call, "tool", None)
                     };
                     out.push((offset, item));
@@ -936,6 +995,8 @@ struct Said {
     text: String,
     /// The terminal that sent a `peer` message.
     from: Option<String>,
+    /// Pictures the owner sent with it from a phone.
+    images: Vec<ImageRef>,
 }
 
 /// What a user line shows: a prompt, a `!` command or a slash command, all the person's own
@@ -944,10 +1005,12 @@ struct Said {
 fn said(text: &str) -> Option<Said> {
     let text = text.trim();
     let user = |text: String| {
-        (!text.is_empty()).then_some(Said {
+        let (text, images) = uploads::split(&text);
+        (!text.is_empty() || !images.is_empty()).then(|| Said {
             kind: "user",
-            text,
+            text: text.to_owned(),
             from: None,
+            images,
         })
     };
     if !text.starts_with('<') || text.starts_with("<pasted_content") {
@@ -963,6 +1026,7 @@ fn said(text: &str) -> Option<Said> {
             kind: "peer",
             text: body.to_owned(),
             from: Some(m["from"].to_owned()),
+            images: Vec::new(),
         });
     }
     let tag = |name: &str| {

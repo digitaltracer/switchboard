@@ -1285,7 +1285,8 @@ async fn prompt_requires_a_running_session_and_replays_by_request_id() {
         req.op,
         Op::Prompt {
             session_id: sid.clone(),
-            text: "next step".into()
+            text: "next step".into(),
+            images: vec![],
         }
     );
     vps.ok(req.id, json!({"agent_status": "working"})).await;

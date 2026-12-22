@@ -18,9 +18,9 @@ use url::Url;
 use super::sessions::Sessions;
 use crate::proto::conn::{Backoff, PING_INTERVAL, QUEUE_CAPACITY};
 use crate::proto::{
-    CAP_ACTIVITY, CAP_CLOSE, CAP_DIFF, CAP_HC, CAP_MANAGE, CAP_PLACE, CAP_START_BACKEND,
-    CAP_SUMMARY, Event, Frame, Hello, Op, Outcome, OwnedSession, PROTOCOL_VERSION, ProtoError,
-    Resp, decode,
+    CAP_ACTIVITY, CAP_CLOSE, CAP_DIFF, CAP_HC, CAP_IMAGES, CAP_MANAGE, CAP_PLACE,
+    CAP_START_BACKEND, CAP_SUMMARY, CAP_UPLOADS, Event, Frame, Hello, Op, Outcome, OwnedSession,
+    PROTOCOL_VERSION, ProtoError, Resp, decode,
 };
 use crate::redact::redact;
 
@@ -84,10 +84,12 @@ async fn connect_once<H: Handler>(
             CAP_CLOSE.into(),
             CAP_DIFF.into(),
             CAP_HC.into(),
+            CAP_IMAGES.into(),
             CAP_MANAGE.into(),
             CAP_PLACE.into(),
             CAP_START_BACKEND.into(),
             CAP_SUMMARY.into(),
+            CAP_UPLOADS.into(),
         ],
     });
     sink.send(Message::text(masked(&hello))).await?;

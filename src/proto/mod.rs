@@ -29,6 +29,10 @@ pub const CAP_MANAGE: &str = "manage";
 pub const CAP_CLOSE: &str = "close";
 /// A runner that takes `place` on `Op::StartSession` and answers `Op::Spaces` and `Op::Places`.
 pub const CAP_PLACE: &str = "place";
+/// A runner that lists a conversation's pictures and answers `Op::Image`.
+pub const CAP_IMAGES: &str = "images";
+/// A runner that answers `Op::PutImage` and takes `images` with a prompt.
+pub const CAP_UPLOADS: &str = "uploads";
 
 /// Which folder a new session works in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -208,6 +212,14 @@ pub enum Op {
     Prompt {
         session_id: String,
         text: String,
+        /// Pictures `Op::PutImage` kept, by name; only for runners advertising `CAP_UPLOADS`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<String>,
+    },
+    /// Keeps a picture the owner sends from a paired phone, unpadded or padded base64, in the
+    /// runner's own folder. Returns `{ "name": … }`, the same for the same picture. `CAP_UPLOADS`.
+    PutImage {
+        data: String,
     },
     Decide {
         session_id: String,
@@ -284,6 +296,9 @@ pub enum Op {
     PromptAgent {
         agent: String,
         text: String,
+        /// As in `Prompt`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<String>,
     },
     /// Files the session's worktree changed since it started. Read-only.
     Changes {
@@ -316,6 +331,13 @@ pub enum Op {
         /// With `after`, wait up to this long, capped at 20 s, for the log to grow past it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         wait_ms: Option<u64>,
+    },
+    /// One picture of an agent's conversation, by an `ImageRef`'s id, as `ImageData`. The hub asks
+    /// only for a paired phone, once the owner allows it: a picture can't be masked.
+    /// `CAP_IMAGES`. Read-only.
+    Image {
+        agent: String,
+        id: String,
     },
     /// The skills and commands an agent can run, as `SkillInfo`s. Read-only.
     Skills {
@@ -372,6 +394,9 @@ impl Op {
                 | Op::Diff { .. }
                 | Op::Summarize { .. }
                 | Op::Transcript { .. }
+                | Op::Image { .. }
+                // Kept twice is the same file.
+                | Op::PutImage { .. }
                 | Op::Skills { .. }
                 | Op::Dialog { .. }
         )
@@ -385,6 +410,7 @@ impl Op {
             | Op::ReadAgent { agent, .. }
             | Op::PromptAgent { agent, .. }
             | Op::Transcript { agent, .. }
+            | Op::Image { agent, .. }
             | Op::Skills { agent }
             | Op::Dialog { agent }
             | Op::RenameAgent { agent, .. }
@@ -448,6 +474,32 @@ pub struct TranscriptItem {
     /// Who sent a `peer` message: the sending terminal's agent name, else its id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
+    /// Pictures a tool returned, or a note's attached one. `Op::Image` reads them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<ImageRef>,
+}
+
+/// A picture in an agent's log, without its data.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImageRef {
+    /// Opaque: where it is, and a hash of it, so it never names another picture.
+    pub id: String,
+    /// `image/png`, `image/jpeg`, `image/gif` or `image/webp`.
+    pub media_type: String,
+    pub bytes: u64,
+    /// In pixels, when its header says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+}
+
+/// A picture as a runner sends it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImageData {
+    pub media_type: String,
+    /// Unpadded base64 with a comma every 16 characters, which text masking leaves alone.
+    pub data: String,
 }
 
 /// A dialog on an agent's screen as the runner recognised it. Masked; the ids are opaque.

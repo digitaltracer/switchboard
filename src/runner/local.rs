@@ -9,8 +9,9 @@ use tokio::time::Instant;
 use super::link::{Handler, mask};
 use crate::hub::service::SessionService;
 use crate::proto::{
-    CAP_ACTIVITY, CAP_CLOSE, CAP_DIFF, CAP_HC, CAP_MANAGE, CAP_PLACE, CAP_START_BACKEND,
-    CAP_SUMMARY, Event, Frame, Hello, Outcome, PROTOCOL_VERSION, Resp,
+    CAP_ACTIVITY, CAP_CLOSE, CAP_DIFF, CAP_HC, CAP_IMAGES, CAP_MANAGE, CAP_PLACE,
+    CAP_START_BACKEND, CAP_SUMMARY, CAP_UPLOADS, Event, Frame, Hello, Outcome, PROTOCOL_VERSION,
+    Resp,
 };
 
 const EXPIRE_TICK: Duration = Duration::from_secs(1);
@@ -34,10 +35,12 @@ pub async fn run<H: Handler>(
             CAP_CLOSE.into(),
             CAP_DIFF.into(),
             CAP_HC.into(),
+            CAP_IMAGES.into(),
             CAP_MANAGE.into(),
             CAP_PLACE.into(),
             CAP_START_BACKEND.into(),
             CAP_SUMMARY.into(),
+            CAP_UPLOADS.into(),
         ],
     };
     let (generation, mut outbound) = svc.runner_connected(&machine, hello).await;

@@ -1044,6 +1044,7 @@ async fn a_message_naming_a_project_starts_there_and_plain_text_then_goes_to_it(
         Op::Prompt {
             session_id: to,
             text,
+            ..
         } => assert_eq!(
             (to.as_str(), text.as_str()),
             (session_id.as_str(), "also add a test")
@@ -1137,7 +1138,7 @@ async fn use_reaches_an_agent_switchboard_didnt_start_and_it_becomes_current() {
     r.ok(req.id, agents_reply()).await;
     let req = r.req().await;
     match req.op {
-        Op::PromptAgent { agent, text } => {
+        Op::PromptAgent { agent, text, .. } => {
             assert_eq!(
                 (agent.as_str(), text.as_str()),
                 ("mono1/claude", "rerun the tests")

@@ -137,7 +137,9 @@ impl Script {
                 ),
                 None => Outcome::Err(ProtoError::new(ErrorCode::NotFound, "no log")),
             },
-            Op::PromptAgent { agent, text: said } => {
+            Op::PromptAgent {
+                agent, text: said, ..
+            } => {
                 let out = if self.blocked.lock().unwrap().contains(&agent) {
                     AgentPromptOutcome::Blocked {
                         screen: text(&self.screens, &agent),
@@ -150,7 +152,9 @@ impl Script {
                 };
                 Outcome::Ok(serde_json::to_value(out).unwrap())
             }
-            Op::Prompt { session_id, text } => {
+            Op::Prompt {
+                session_id, text, ..
+            } => {
                 if self.blocked.lock().unwrap().contains(&session_id) {
                     return Outcome::Err(ProtoError::new(ErrorCode::AgentBlocked, "agent_blocked"));
                 }

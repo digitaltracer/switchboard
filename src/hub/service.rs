@@ -1400,6 +1400,7 @@ impl SessionService {
         let op = Op::Prompt {
             session_id: session_id.to_owned(),
             text: text.to_owned(),
+            images: vec![],
         };
         let v = match self.runners.call(&s.machine_id, op, CALL_TIMEOUT).await {
             Ok(v) => v,
@@ -1995,6 +1996,7 @@ impl SessionService {
         let op = Op::PromptAgent {
             agent: agent.to_owned(),
             text: text.to_owned(),
+            images: vec![],
         };
         let v = self
             .runners

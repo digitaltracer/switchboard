@@ -8,6 +8,7 @@ pub mod dialogs;
 pub mod diff;
 pub mod herdrs;
 pub mod hooks;
+pub mod images;
 pub mod link;
 pub mod local;
 pub mod logcache;
@@ -18,6 +19,7 @@ pub mod sessions;
 pub mod skills;
 pub mod summary;
 pub mod transcript;
+pub mod uploads;
 pub mod watch;
 
 use std::path::{Path, PathBuf};
@@ -198,6 +200,7 @@ pub async fn start(cfg: Settings) -> anyhow::Result<Started> {
         home: home.clone(),
         bins: None,
     });
+    uploads::Uploads::new(&cfg.state_dir).prune();
     let reloaded = sessions.load().context("reloading sessions")?;
     let undone = sessions.undo_interrupted_starts().await;
     tracing::info!(reloaded, undone, %hook_addr, "hook endpoint listening");

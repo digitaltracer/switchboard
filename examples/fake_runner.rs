@@ -13,11 +13,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use base64::Engine;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use switchboard::proto::{
     ErrorCode, Event, Op, OwnedSession, Place, ProtoError, StartBackend, WorktreeLocation,
 };
+use switchboard::runner::images;
 use switchboard::runner::link::{self, Handler, LinkConfig};
 use tokio::sync::mpsc;
 
@@ -29,6 +31,9 @@ Pausing tokio's clock makes it deterministic.
   +6 −2
 ● Bash  cargo test -p kraft-core
   Compiling kraft-core v0.4.1";
+
+/// What `hc/docs`'s screenshots show.
+const PICTURE: &[u8] = include_bytes!("../apps/icon-concepts/3-route.png");
 
 struct Fake {
     events: mpsc::Sender<Event>,
@@ -42,7 +47,8 @@ struct Fake {
     space_names: Mutex<HashMap<String, String>>,
     /// Each ship skill sent: the conversation's end after it, and the user and reply items.
     shipped: Mutex<Vec<(u64, Vec<Value>)>>,
-    docs_prompt: Mutex<Option<String>>,
+    /// What was sent to it, and how many pictures with it.
+    docs_prompt: Mutex<Option<(String, usize)>>,
 }
 
 /// Unix time `ahead` seconds from now as the transcript writes it, `2026-11-21T09:30:00Z`.
@@ -124,7 +130,9 @@ fn long_transcript() -> Value {
         tool("d7", "Bash", "Ran cargo test -p search"),
         { "id": "d8", "kind": "assistant", "text": "Tests pass. Adding the paging section next.", "done": false, "failed": false },
         tool("d9", "Edit", "Edited README.md"),
-        tool("d10", "Bash", "Ran markdownlint README.md"),
+        json!({ "id": "d10", "kind": "tool", "tool": "mcp__browser__screenshot", "text": "Took screenshots", "done": true, "failed": false,
+            "images": [{ "id": "1-0-a", "media_type": "image/png", "bytes": PICTURE.len(), "width": 1024, "height": 1024 },
+                       { "id": "1-1-b", "media_type": "image/png", "bytes": PICTURE.len(), "width": 1024, "height": 1024 }] }),
         { "id": "d11", "kind": "user", "text": "summarise what the README covers now", "done": false, "failed": false },
         tool("d12", "Read", "Read README.md"),
         { "id": "d13", "kind": "assistant", "text": reply, "at": now_iso(-60), "done": false, "failed": false },
@@ -233,8 +241,13 @@ impl Handler for Fake {
                 }
                 Ok(out)
             }
-            Op::PromptAgent { agent, text } if agent == "hc/docs" => {
-                *self.docs_prompt.lock().unwrap() = Some(text);
+            Op::PutImage { .. } => Ok(json!({ "name": "0123456789abcdef-1024x1024.png" })),
+            Op::PromptAgent {
+                agent,
+                text,
+                images,
+            } if agent == "hc/docs" => {
+                *self.docs_prompt.lock().unwrap() = Some((text, images.len()));
                 Ok(json!({"outcome":"sent"}))
             }
             // A poll already in flight when the phone sends misses its wake-up.
@@ -252,9 +265,10 @@ impl Handler for Fake {
                     tokio::time::sleep(Duration::from_millis(1500)).await;
                     long_transcript()
                 };
-                if let Some(text) = prompt.filter(|_| after.unwrap_or(0) < 41000) {
+                if let Some((text, pictures)) = prompt.filter(|_| after.unwrap_or(0) < 41000) {
                     page["items"].as_array_mut().unwrap().extend([
-                        json!({"id":"d14","kind":"user","text":text,"done":false,"failed":false}),
+                        json!({"id":"d14","kind":"user","text":text,"done":false,"failed":false,
+                            "images": vec![json!({ "id": "up-1", "media_type": "image/png", "bytes": 0, "width": 1024, "height": 1024 }); pictures]}),
                         json!({"id":"d15","kind":"assistant","text":"I added the example.","done":false,"failed":false}),
                     ]);
                     page["end"] = json!(41000);
@@ -307,6 +321,10 @@ impl Handler for Fake {
                 }
                 page
             }),
+            Op::Image { .. } => {
+                let data = base64::engine::general_purpose::STANDARD_NO_PAD.encode(PICTURE);
+                Ok(json!({ "media_type": "image/png", "data": images::wire(&data) }))
+            }
             Op::Changes { .. } => Ok(json!({ "files": [
                 { "path": "crates/core/src/retry.rs", "added": 6, "deleted": 2 },
                 { "path": "crates/core/tests/retry.rs", "added": 14, "deleted": 0 },
@@ -317,7 +335,9 @@ impl Handler for Fake {
                 "path": path, "binary": true, "size": 24576, "hunk_count": 0, "hunks": [], "next": null })),
             Op::Diff { path, .. } => Ok(diff(&path)),
             // A ship skill: `/pr` ends with a pull request link, anything else without one.
-            Op::Prompt { session_id, text } if text.starts_with('/') || text.starts_with('$') => {
+            Op::Prompt {
+                session_id, text, ..
+            } if text.starts_with('/') || text.starts_with('$') => {
                 let reply = if text.starts_with("/pr") {
                     "Pushed the branch and opened [Fix the flaky retry test](https://github.com/acme/kraft/pull/482) as a draft against main."
                 } else {

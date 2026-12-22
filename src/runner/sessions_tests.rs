@@ -1314,6 +1314,7 @@ async fn core_agents_are_read_and_prompted_by_name_and_never_forced() {
     let prompt = |agent: &str| Op::PromptAgent {
         agent: agent.into(),
         text: "fix it".into(),
+        images: vec![],
     };
     let sent = r.sessions.handle(prompt("hc/worker")).await.unwrap();
     assert_eq!(sent["outcome"], "sent");
@@ -2910,5 +2911,36 @@ async fn a_herdr_terminal_session_opens_a_plain_workspace_in_an_existing_folder(
     assert!(
         !methods.iter().any(|m| m.starts_with("worktree.")),
         "{methods:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_sent_picture_reaches_the_agent_as_a_path_and_nothing_goes_without_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (r, fake) = core_rig(dir);
+    let t = fake.add(json!({ "argv": ["claude"], "name": "web", "reported": true,
+        "status": { "state": "idle", "app": "claude-code" } }));
+    let png = format!("iVBORw0KGgoAAAANSUhEUgAAAAQAAAAD{}", "AAAA".repeat(8));
+    let kept = r.sessions.handle(Op::PutImage { data: png }).await.unwrap();
+    let name = kept["name"].as_str().unwrap().to_owned();
+    assert!(name.ends_with("-4x3.png"), "{name}");
+    let prompt = |images: Vec<String>| Op::PromptAgent {
+        agent: "hc/web".into(),
+        text: "this looks off".into(),
+        images,
+    };
+    let e = r
+        .sessions
+        .handle(prompt(vec!["0123456789abcdef-1x1.png".into()]))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::NotFound);
+    assert!(requests_of(&fake, "terminal.send").is_empty());
+    r.sessions.handle(prompt(vec![name.clone()])).await.unwrap();
+    let path = r.dir.path().join("state/uploads").join(&name);
+    assert_eq!(
+        requests_of(&fake, "terminal.send"),
+        [json!({ "terminal": t,
+            "text": format!("this looks off\n\nAttached image: {}", path.display()) })]
     );
 }
