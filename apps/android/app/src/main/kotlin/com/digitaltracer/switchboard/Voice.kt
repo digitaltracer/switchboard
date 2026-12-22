@@ -76,6 +76,12 @@ class Voice(private val context: Context, private val key: VoiceKey, private val
     /** Text kept from before this listen, plus everything finished. */
     var text by mutableStateOf("")
 
+    /** Pictures to go with the words, ready to send. */
+    var pictures by mutableStateOf<List<OutgoingPicture>>(emptyList())
+
+    /** The review opens with the photo picker up. */
+    var picking = false
+
     /** What the recognizer hears now, not yet part of `text`. */
     var heard by mutableStateOf("")
         private set
@@ -124,7 +130,10 @@ class Voice(private val context: Context, private val key: VoiceKey, private val
         dropRecording()
         notice = null
         target = to
-        if (!keepText) text = ""
+        if (!keepText) {
+            text = ""
+            pictures = emptyList()
+        }
         heard = ""
         error = null
         level = 0f
@@ -175,8 +184,9 @@ class Voice(private val context: Context, private val key: VoiceKey, private val
         phase = Phase.Review
     }
 
-    fun type(to: TargetView?) {
+    fun type(to: TargetView?, picking: Boolean = false) {
         cancel()
+        this.picking = picking
         target = to
         phase = Phase.Review
     }
@@ -193,6 +203,7 @@ class Voice(private val context: Context, private val key: VoiceKey, private val
         if (phase == Phase.Listening) changedAt = System.currentTimeMillis()
         phase = Phase.Idle
         text = ""
+        pictures = emptyList()
         heard = ""
         level = 0f
     }
@@ -204,6 +215,7 @@ class Voice(private val context: Context, private val key: VoiceKey, private val
         dictating = false
         phase = Phase.Idle
         text = ""
+        pictures = emptyList()
         error = null
     }
 

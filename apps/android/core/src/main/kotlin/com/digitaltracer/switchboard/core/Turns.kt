@@ -25,6 +25,9 @@ object Turns {
         data class Work(val items: List<TranscriptItem>, val seconds: Long?, val tags: List<Tag>) : Entry {
             override val id get() = "work:${items.firstOrNull()?.id.orEmpty()}"
             val running get() = items.any { !it.done }
+
+            /** What its steps returned, in order. */
+            val images get() = items.flatMap { it.images.orEmpty() }
         }
     }
 

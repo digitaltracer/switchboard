@@ -235,7 +235,7 @@ fun AgentScreen(model: AppModel, voice: Voice, listen: Listen, source: Conversat
             } else {
                 AskBar(
                     "Message ${s?.label ?: info?.agentLabel ?: title}, or / for skills", dark = tab == AgentTab.Screen,
-                    enabled = target != null && (s == null || running), type = { voice.type(target) }, speak = { listen(target, false) },
+                    enabled = target != null && (s == null || running), picture = { voice.type(target, picking = true) }, type = { voice.type(target) }, speak = { listen(target, false) },
                 )
             }
         },

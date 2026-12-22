@@ -40,6 +40,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBackIos
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Home
@@ -551,7 +552,7 @@ fun StateLine(text: AnnotatedString, modifier: Modifier = Modifier, size: Float 
 
 /** The pill at the bottom: a tap to type, the mic to speak, and on Home a plus to start. */
 @Composable
-fun AskBar(placeholder: String, dark: Boolean = false, enabled: Boolean = true, start: (() -> Unit)? = null, type: () -> Unit, speak: () -> Unit) {
+fun AskBar(placeholder: String, dark: Boolean = false, enabled: Boolean = true, start: (() -> Unit)? = null, picture: (() -> Unit)? = null, type: () -> Unit, speak: () -> Unit) {
     Box(Modifier.fillMaxWidth().background(if (dark) termBg else palette.bg).padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 6.dp)) {
         Row(
             Modifier.fillMaxWidth().height(56.dp).shadow(14.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.07f), spotColor = Color.Black.copy(alpha = 0.07f))
@@ -570,6 +571,13 @@ fun AskBar(placeholder: String, dark: Boolean = false, enabled: Boolean = true, 
                     .testTag(if (start == null) "messageBar" else "typeButton"),
                 Alignment.CenterStart,
             ) { Text(placeholder, style = Type.field, color = palette.mut, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            if (picture != null) {
+                Box(
+                    Modifier.size(44.dp).clip(CircleShape).clickable(enabled = enabled, role = Role.Button, onClick = picture)
+                        .semantics { contentDescription = "Send an image to this agent" }.testTag("agentPicture"),
+                    Alignment.Center,
+                ) { Icon(Icons.Outlined.Image, null, Modifier.size(22.dp), tint = palette.sub) }
+            }
             MicDisc(
                 40.dp, if (start == null) "Speak to this agent" else "Talk to your agents",
                 if (start == null) "agentMic" else "micButton", enabled, speak,
@@ -596,7 +604,7 @@ fun ActionButton(icon: ImageVector, label: String, tag: String? = null, enabled:
 /** A destructive choice as a sheet: what each does, then its buttons. Cancel is always last. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChoiceSheet(title: String, choices: List<Triple<String, String?, () -> Unit>>, dismiss: () -> Unit) {
+fun ChoiceSheet(title: String, choices: List<Triple<String, String?, () -> Unit>>, destructive: Boolean = true, dismiss: () -> Unit) {
     ModalBottomSheet(dismiss, containerColor = palette.sf, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 16.dp).windowInsetsPadding(WindowInsets.navigationBars)) {
             Text(title, style = Type.h1, color = palette.ink)
@@ -613,7 +621,7 @@ fun ChoiceSheet(title: String, choices: List<Triple<String, String?, () -> Unit>
             }
             Column(Modifier.padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 choices.forEach { (label, _, run) ->
-                    BigButton(label, Modifier.fillMaxWidth().testTag("action-$label"), ButtonKind.Outline, destructive = true) {
+                    BigButton(label, Modifier.fillMaxWidth().testTag("action-$label"), ButtonKind.Outline, destructive = destructive) {
                         dismiss()
                         run()
                     }

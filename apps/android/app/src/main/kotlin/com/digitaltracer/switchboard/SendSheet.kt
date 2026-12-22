@@ -1,6 +1,11 @@
 package com.digitaltracer.switchboard
 
 import android.view.HapticFeedbackConstants
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -85,12 +90,36 @@ fun SendSheet(model: AppModel, voice: Voice, listen: Listen) {
     val shown = newProject?.let { routes.withNewTask(it) } ?: routes
     val chosen = shown.options.firstOrNull { it.id == (picked ?: shown.suggested) }
     val unoffered = shown.projectsWithoutNewTask(model.projects.map { it.id })
-    val empty = voice.text.isBlank()
+    // What goes: the words, or a plain request when there's only a picture.
+    val outgoing = voice.text.trim().ifEmpty {
+        when (voice.pictures.size) { 0 -> ""; 1 -> "Look at this image."; else -> "Look at these images." }
+    }
+    val empty = outgoing.isEmpty()
+    // Pictures go to a running agent, on its machine.
+    val machine = when (val a = chosen?.action) {
+        is RouteOption.Action.Send -> a.target.machineId
+        RouteOption.Action.AsPreviewed -> preview?.takeIf { it.outcome == "send" }?.target?.machineId
+        else -> null
+    }
+    val misplaced = voice.pictures.isNotEmpty() && chosen != null && machine == null
+    val context = LocalContext.current
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(OutgoingPicture.MOST)) { uris ->
+        scope.launch {
+            for (uri in uris) {
+                if (voice.pictures.size >= OutgoingPicture.MOST) break
+                val p = OutgoingPicture.prepare(context, uri)
+                if (p == null) note = "One of those images couldn't be read."
+                else if (voice.phase == Voice.Phase.Review) voice.pictures += p
+            }
+        }
+    }
+    val choose = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+    LaunchedEffect(voice.pictures) { requestId = UUID.randomUUID().toString() }
 
     // Asks the hub where the text would go, after a short pause in typing.
-    LaunchedEffect(voice.text) {
+    LaunchedEffect(outgoing) {
         requestId = UUID.randomUUID().toString()
-        val text = voice.text.trim()
+        val text = outgoing
         val hub = model.hub
         if (text.isEmpty() || hub == null) {
             preview = null
@@ -110,7 +139,14 @@ fun SendSheet(model: AppModel, voice: Voice, listen: Listen) {
             note = e.message
         }
     }
-    LaunchedEffect(Unit) { if (voice.text.isEmpty()) focus.requestFocus() }
+    LaunchedEffect(Unit) {
+        if (voice.picking) {
+            voice.picking = false
+            choose()
+        } else if (voice.text.isEmpty()) {
+            focus.requestFocus()
+        }
+    }
 
     // A lost answer: the hub may have acted, so look the request up before calling it failed.
     suspend fun reconcile(text: String) {
@@ -137,14 +173,16 @@ fun SendSheet(model: AppModel, voice: Voice, listen: Listen) {
     fun send() {
         val hub = model.hub ?: return
         val option = chosen ?: return
-        val text = voice.text.trim()
+        val text = outgoing
         scope.launch {
             sending = true
             try {
+                // The same picture gets the same name, so a second try sends the same message.
+                val images = if (machine != null) voice.pictures.map { hub.putImage(it.data, machine) } else emptyList()
                 val r = when (val a = option.action) {
-                    RouteOption.Action.AsPreviewed -> hub.message(text, requestId, current)
+                    RouteOption.Action.AsPreviewed -> hub.message(text, requestId, current, images = images)
                     is RouteOption.Action.Start -> hub.message(text, requestId, current, projectId = a.projectId)
-                    is RouteOption.Action.Send -> hub.message(text, requestId, current, target = a.target)
+                    is RouteOption.Action.Send -> hub.message(text, requestId, current, target = a.target, images = images)
                 }
                 note = r.message
                 when (r.outcome) {
@@ -213,6 +251,10 @@ fun SendSheet(model: AppModel, voice: Voice, listen: Listen) {
                         inner()
                     },
                 )
+                if (voice.pictures.isNotEmpty()) OutgoingRow(voice, Modifier.padding(top = 14.dp))
+                if (misplaced) {
+                    Note("Images can go only to an agent that's already running.", Modifier.padding(top = 10.dp).testTag("picturesMisplaced"), palette.warn)
+                }
                 if (skillsShown && current != null) {
                     SkillList(model, current, voice.text) { voice.text = "$it " }
                 }
@@ -244,10 +286,13 @@ fun SendSheet(model: AppModel, voice: Voice, listen: Listen) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 RoundIcon(Icons.Outlined.Mic, "Keep talking") { listen(voice.target, keepText = true) }
+                if (voice.target != null && voice.pictures.size < OutgoingPicture.MOST) {
+                    RoundIcon(Icons.Outlined.Image, "Add images", "addPictures") { choose() }
+                }
                 BigButton(
                     chosen?.verb ?: if (empty) "Say or type something" else "Pick where this goes",
                     Modifier.weight(1f).testTag("composeSend"),
-                    enabled = chosen != null && !empty && !voice.retrying, busy = sending,
+                    enabled = chosen != null && !empty && !voice.retrying && !misplaced, busy = sending,
                     shape = RoundedCornerShape(26.dp), icon = Icons.Filled.ArrowUpward,
                 ) { send() }
             }

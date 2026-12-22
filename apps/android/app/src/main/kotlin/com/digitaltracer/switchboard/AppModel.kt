@@ -163,6 +163,8 @@ class AppModel(context: Context, val keys: DeviceKeys) {
 
     data class SentShip(val button: com.digitaltracer.switchboard.core.ShipButton, val at: Long)
 
+    val pictures = Pictures()
+
     suspend fun loadShipButtons() {
         val hub = hub ?: return
         runCatching { hub.shipButtons() }.onSuccess { shipButtons = it }
@@ -378,6 +380,7 @@ class AppModel(context: Context, val keys: DeviceKeys) {
         agents = emptyList()
         ended = emptyList()
         openSpaces = emptyList()
+        pictures.reset()
         projects = emptyList()
         machines = emptyList()
         meta = null
@@ -571,6 +574,7 @@ class AppModel(context: Context, val keys: DeviceKeys) {
                     if (projects.isEmpty()) runCatching { hub.projects() }.onSuccess { projects = it }
                     if (machines.isEmpty()) runCatching { hub.machines() }.onSuccess { machines = it }
                     if (shipButtons == null) loadShipButtons()
+                    if (pictures.on == null) pictures.load(hub)
                     val list = hub.sessions(after = revision)
                     sessions = list.sessions
                     refreshLive()

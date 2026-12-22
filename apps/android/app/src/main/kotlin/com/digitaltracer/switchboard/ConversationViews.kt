@@ -109,6 +109,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.digitaltracer.switchboard.api.models.ImageRef
 import com.digitaltracer.switchboard.api.models.TranscriptItem
 import com.digitaltracer.switchboard.core.Ansi
 import com.digitaltracer.switchboard.core.Bell
@@ -348,6 +349,9 @@ fun ConversationFeed(model: AppModel, convo: ConversationModel, speaker: String,
     // Away from the latest row, a button brings you back to it.
     val away by remember { derivedStateOf { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index?.let { it < list.layoutInfo.totalItemsCount - 1 } ?: false } }
     val scope = rememberCoroutineScope()
+    // Another phone may have turned them on or off.
+    LaunchedEffect(convo) { model.pictures.load(model.hub) }
+    val strip: @Composable (List<ImageRef>) -> Unit = { PictureStrip(model, convo.source, it) }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
             Modifier.fillMaxSize().testTag("conversation"),
@@ -384,7 +388,7 @@ fun ConversationFeed(model: AppModel, convo: ConversationModel, speaker: String,
             } else if (items.isEmpty()) {
                 item { Waiting(Icons.Outlined.Forum, "Nothing said yet.", busy = false, Modifier.fillMaxWidth().padding(top = 40.dp)) }
             }
-            items(Turns.entries(items), key = { it.id }) { EntryRow(it, speaker) }
+            items(Turns.entries(items), key = { it.id }) { EntryRow(it, speaker, strip) }
             if (convo.conversation.isLoaded) {
                 status?.let { s -> item { StatusLine(s) } }
                 items(queued, key = { it.id }) { QueuedRow(it, speaker) }
@@ -427,11 +431,17 @@ fun Clamped(max: Dp, content: @Composable () -> Unit) {
 
 /** Your message, the agent's reply, its folded work or a note. */
 @Composable
-private fun EntryRow(entry: Turns.Entry, speaker: String) {
+private fun EntryRow(entry: Turns.Entry, speaker: String, strip: @Composable (List<ImageRef>) -> Unit) {
     when (entry) {
-        is Turns.Entry.User -> ItemRow(entry.item)
+        is Turns.Entry.User -> Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (!entry.item.text.isNullOrEmpty()) ItemRow(entry.item)
+            strip(entry.item.images.orEmpty())
+        }
         is Turns.Entry.Peer -> PeerBubble(entry.item)
-        is Turns.Entry.Note -> ItemRow(entry.item)
+        is Turns.Entry.Note -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            ItemRow(entry.item)
+            strip(entry.item.images.orEmpty())
+        }
         is Turns.Entry.Reply -> Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
                 listOfNotNull(speaker, entry.item.at?.let(Turns::time)).joinToString(" · ").uppercase(),
@@ -440,7 +450,7 @@ private fun EntryRow(entry: Turns.Entry, speaker: String) {
             MarkdownText(entry.item.text.orEmpty())
         }
         is Turns.Entry.Progress -> MarkdownText(entry.item.text.orEmpty(), ReplyTone.Progress)
-        is Turns.Entry.Work -> WorkRow(entry)
+        is Turns.Entry.Work -> WorkRow(entry, strip)
     }
 }
 
@@ -487,7 +497,7 @@ private fun QueuedRow(item: TranscriptItem, speaker: String) {
 
 /** The steps between two messages in one quiet line, "Worked 6m · Tests passed"; tapped, the steps. */
 @Composable
-private fun WorkRow(work: Turns.Entry.Work) {
+private fun WorkRow(work: Turns.Entry.Work, strip: @Composable (List<ImageRef>) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().animateContentSize()) {
         Row(
@@ -502,9 +512,14 @@ private fun WorkRow(work: Turns.Entry.Work) {
             Row(Modifier.padding(start = 8.dp, top = 2.dp, bottom = 6.dp).height(IntrinsicSize.Min)) {
                 Box(Modifier.width(1.5.dp).fillMaxHeight().background(palette.line))
                 Column(Modifier.padding(start = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    work.items.forEach { ToolRow(it) }
+                    work.items.forEach {
+                        ToolRow(it)
+                        strip(it.images.orEmpty())
+                    }
                 }
             }
+        } else {
+            strip(work.images)
         }
     }
 }

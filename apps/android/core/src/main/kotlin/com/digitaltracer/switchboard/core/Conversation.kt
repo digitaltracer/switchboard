@@ -29,7 +29,7 @@ data class Conversation(
 
         /** A later copy replaces an item; a bare result fills in its call. */
         private fun combine(old: TranscriptItem, new: TranscriptItem): TranscriptItem =
-            if (new.text != null) new else old.copy(output = new.output, done = new.done, failed = new.failed)
+            if (new.text != null) new else old.copy(output = new.output, done = new.done, failed = new.failed, images = new.images)
     }
 
     /** A page asked for after [end]. One that doesn't start there skipped some, so it replaces. */

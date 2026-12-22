@@ -415,8 +415,14 @@ class Hub private constructor(
      */
     suspend fun message(
         text: String, requestId: String, current: TargetView?, projectId: String? = null, target: TargetView? = null,
+        images: List<String> = emptyList(),
     ): MessageResponse = authed {
-        messages.postMessage(MessageRequest(text, requestId, current?.ref, projectId, target?.ref))
+        messages.postMessage(MessageRequest(text, requestId, current?.ref, projectId, target?.ref, images = images.ifEmpty { null }))
+    }
+
+    /** Keeps a picture on an agent's machine for a message's `images`, and returns its name there. */
+    suspend fun putImage(data: ByteArray, machine: String): String = authed {
+        messages.putImage(machine, com.digitaltracer.switchboard.api.models.PutImageRequest(java.util.Base64.getEncoder().encodeToString(data))).name
     }
 
     /** Where `message` would send `text`, without starting or sending anything. */
@@ -527,6 +533,23 @@ class Hub private constructor(
     suspend fun awaySettings(): com.digitaltracer.switchboard.api.models.AwaySettingsView = authed { devicesApi.getAwaySettings() }
 
     suspend fun setAwaySettings(s: com.digitaltracer.switchboard.api.models.AwaySettingsView) = authed { devicesApi.setAwaySettings(s) }
+
+    /** Whether this hub's phones show pictures from agents. */
+    suspend fun imagesOn(): Boolean = authed { devicesApi.getImageSettings().on }
+
+    suspend fun setImagesOn(on: Boolean) =
+        authed { devicesApi.setImageSettings(com.digitaltracer.switchboard.api.models.ImageSettingsView(on)) }
+
+    /** One picture of a conversation. It isn't masked; keep it in memory only. */
+    suspend fun image(source: ConversationSource, id: String): ByteArray {
+        val view = authed {
+            when (source) {
+                is ConversationSource.Session -> sessions.getSessionImage(source.id, id)
+                is ConversationSource.Agent -> agentsApi.getAgentImage(source.machine, source.name, id)
+            }
+        }
+        return java.util.Base64.getDecoder().decode(view.data)
+    }
 
     /** Where worktrees made from now on go. */
     suspend fun worktreeSettings(): com.digitaltracer.switchboard.api.models.WorktreeSettingsView = authed { devicesApi.getWorktreeSettings() }
