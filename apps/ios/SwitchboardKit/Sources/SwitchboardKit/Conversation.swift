@@ -80,6 +80,7 @@ public struct Conversation: Equatable, Sendable {
         guard new.text == nil else { return new }
         var item = old
         item.output = new.output
+        item.images = new.images
         item.done = new.done
         item.failed = new.failed
         return item

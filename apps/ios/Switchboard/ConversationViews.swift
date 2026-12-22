@@ -224,6 +224,9 @@ struct ConversationFeed: View {
             }
             .animation(.easeOut(duration: 0.15), value: atEnd)
             .accessibilityIdentifier("conversation")
+            .environment(\.pictureSource, convo.source)
+            // Another phone may have turned them on or off.
+            .task { await model.pictures.load(model.hub) }
         }
     }
 
@@ -437,7 +440,7 @@ struct QueuedRow: View {
         let mine = item.kind != "peer"
         VStack(alignment: mine ? .trailing : .leading, spacing: 6) {
             Group {
-                if mine { MeBubble(text: item.text ?? "") } else { PeerBubble(item: item) }
+                if mine { ItemRow(item: item) } else { PeerBubble(item: item) }
             }
             .opacity(0.5)
             Label("Queued · \(speaker) reads it after this step", systemImage: "clock")
@@ -479,6 +482,8 @@ struct WorkRow: View {
                 .padding(.leading, 8)
                 .padding(.top, 2)
                 .padding(.bottom, 6)
+            } else {
+                PictureStrip(images: work.images).padding(.bottom, 6)
             }
         }
     }
@@ -537,7 +542,10 @@ struct ItemRow: View {
     var body: some View {
         switch item.kind {
         case "user":
-            MeBubble(text: item.text ?? "")
+            VStack(alignment: .trailing, spacing: 6) {
+                if let text = item.text, !text.isEmpty { MeBubble(text: text) }
+                PictureStrip(images: item.images ?? [], mine: true)
+            }
         case "peer":
             PeerBubble(item: item)
         case "assistant":
@@ -545,11 +553,14 @@ struct ItemRow: View {
         case "tool":
             tool
         default:
-            Text(item.text ?? "")
-                .font(Face.meta)
-                .foregroundStyle(Ink.mut)
-                .frame(maxWidth: .infinity)
-                .multilineTextAlignment(.center)
+            VStack(spacing: 8) {
+                Text(item.text ?? "")
+                    .font(Face.meta)
+                    .foregroundStyle(Ink.mut)
+                    .frame(maxWidth: .infinity)
+                    .multilineTextAlignment(.center)
+                PictureStrip(images: item.images ?? [])
+            }
         }
     }
 
@@ -577,6 +588,7 @@ struct ItemRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityHint(expanded ? "Hides the details" : "Shows the input and result")
+            PictureStrip(images: item.images ?? [])
             if expanded {
                 if let input = item.input, !input.isEmpty { CodeBox(title: "Input", text: input) }
                 if let output = item.output { CodeBox(title: item.failed ? "Failed" : "Result", text: output.isEmpty ? "(nothing)" : output) }

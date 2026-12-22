@@ -80,6 +80,7 @@ struct DevicesView: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("shipSettings")
+                        PictureSettingsSection()
                         WorktreeSettingsSection()
                         AwaySettingsSection()
                     }

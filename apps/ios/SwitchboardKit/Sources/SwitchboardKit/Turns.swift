@@ -27,6 +27,8 @@ public enum Turns {
         public let seconds: Int?
         public let tags: [Tag]
         public var running: Bool { items.contains { !$0.done } }
+        /// What its steps returned, in order.
+        public var images: [Schemas.ImageRef] { items.flatMap { $0.images ?? [] } }
     }
 
     public struct Tag: Equatable, Sendable {

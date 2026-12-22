@@ -468,7 +468,7 @@ struct AgentPage: View {
             actions(s)
         } else {
             AskBar(placeholder: "Message \(session?.label ?? info?.agentLabel ?? title), or / for skills", dark: tab == .screen,
-                   type: { voice.type(to: target) }, speak: { voice.listen(to: target) })
+                   type: { voice.type(to: target) }, speak: { voice.listen(to: target) }, picture: { voice.type(to: target, picking: true) })
                 .disabled(target == nil || (session != nil && !running))
         }
     }
@@ -645,6 +645,7 @@ struct AskBar: View {
     var start: (() -> Void)?
     let type: () -> Void
     let speak: () -> Void
+    var picture: (() -> Void)?
 
     var body: some View {
         HStack(spacing: 4) {
@@ -668,6 +669,15 @@ struct AskBar: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier(start == nil ? "messageBar" : "typeButton")
+            if let picture {
+                Button(action: picture) {
+                    Image(systemName: "photo").font(.system(size: 19)).frame(width: 44, height: 44).contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Ink.sub)
+                .accessibilityLabel("Send an image to this agent")
+                .accessibilityIdentifier("agentPicture")
+            }
             Button(action: speak) { MicDisc() }
                 .buttonStyle(.plain)
                 .accessibilityLabel(start == nil ? "Speak to this agent" : "Talk to your agents")

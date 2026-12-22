@@ -410,12 +410,20 @@ public final class Hub: Sendable {
     /// `target` answers the hub's question from a previous call with the same `requestId`.
     public func message(
         _ text: String, requestId: String, current: Schemas.TargetView?,
-        projectId: String? = nil, target: Schemas.TargetView? = nil
+        projectId: String? = nil, target: Schemas.TargetView? = nil, images: [String] = []
     ) async throws -> Schemas.MessageResponse {
         try await Self.unwrap {
             try await client.postMessage(body: .json(.init(
-                text: text, requestId: requestId, current: current?.ref, projectId: projectId, target: target?.ref
+                text: text, requestId: requestId, current: current?.ref, projectId: projectId, target: target?.ref,
+                images: images.isEmpty ? nil : images
             ))).ok.body.json
+        }
+    }
+
+    /// Keeps a picture on an agent's machine for a message's `images`, and returns its name there.
+    public func putImage(_ data: Data, machine: String) async throws -> String {
+        try await Self.unwrap {
+            try await client.putImage(path: .init(id: machine), body: .json(.init(data: data.base64EncodedString()))).ok.body.json.name
         }
     }
 
@@ -586,6 +594,29 @@ public final class Hub: Sendable {
 
     public func setAwaySettings(_ s: Schemas.AwaySettingsView) async throws {
         _ = try await Self.unwrap { try await client.setAwaySettings(body: .json(s)).noContent }
+    }
+
+    /// Whether this hub's phones show pictures from agents.
+    public func imagesOn() async throws -> Bool {
+        try await Self.unwrap { try await client.getImageSettings().ok.body.json.on }
+    }
+
+    public func setImagesOn(_ on: Bool) async throws {
+        _ = try await Self.unwrap { try await client.setImageSettings(body: .json(.init(on: on))).noContent }
+    }
+
+    /// One picture of a conversation. It isn't masked; keep it in memory only.
+    public func image(_ source: ConversationSource, id: String) async throws -> Data {
+        let view = try await Self.unwrap {
+            switch source {
+            case .session(let session):
+                try await client.getSessionImage(path: .init(id: session), query: .init(image: id)).ok.body.json
+            case .agent(let machine, let name):
+                try await client.getAgentImage(query: .init(machineId: machine, agent: name, image: id)).ok.body.json
+            }
+        }
+        guard let data = Data(base64Encoded: view.data) else { throw HubError.unexpected("the picture came damaged") }
+        return data
     }
 
     /// Where worktrees made from now on go.

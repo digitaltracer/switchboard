@@ -102,6 +102,7 @@ final class AppModel {
 
     /// The ship buttons kept on the hub, shared by every paired phone.
     var shipButtons: Schemas.ShipButtons?
+    let pictures = Pictures()
     /// The ship skill last sent to each target, by `saidKey`, to tell how it went.
     var lastShip: [String: SentShip] = [:]
 
@@ -182,6 +183,7 @@ final class AppModel {
         live.use(hub)
         Task { await registerPush() }
         Task { await loadShipButtons() }
+        Task { await pictures.load(hub) }
     }
 
     // Pairing.
@@ -257,6 +259,7 @@ final class AppModel {
         agents = []
         ended = []
         openSpaces = []
+        pictures.reset()
         projects = []
         machines = []
         current = nil

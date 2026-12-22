@@ -19,13 +19,28 @@ struct SendSheet: View {
     /// The skills each agent can run, by target, fetched when `/` is first typed for it.
     @State private var skills: [String: [Schemas.Skill]] = [:]
     @State private var skillsError: String?
+    @State private var picking = false
 
     private var current: Schemas.TargetView? { (voice.context ?? model.current).map(spaces.labeled) }
     private var spaces: [AgentSpace] { model.spaces(since: HerdrSession.startOfToday()) }
     private var shown: RouteOptions.Result { newProject.map { routes.withNewTask(in: $0) } ?? routes }
     private var chosen: RouteOption? { shown.options.first { $0.id == (picked ?? shown.suggested) } }
     private var unoffered: [String] { shown.projectsWithoutNewTask(model.projects.map(\.id)) }
-    private var empty: Bool { voice.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    /// What goes: the words, or a plain request when there's only a picture.
+    private var outgoing: String {
+        let words = voice.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return words.isEmpty && !voice.pictures.isEmpty ? (voice.pictures.count == 1 ? "Look at this image." : "Look at these images.") : words
+    }
+    private var empty: Bool { outgoing.isEmpty }
+    /// Pictures go to a running agent, on its machine.
+    private var machine: String? {
+        switch chosen?.action {
+        case .send(let target): target.machineId
+        case .asPreviewed where preview?.outcome == "send": preview?.target?.machineId
+        default: nil
+        }
+    }
+    private var misplaced: Bool { !voice.pictures.isEmpty && chosen != nil && machine == nil }
 
     var body: some View {
         @Bindable var voice = voice
@@ -67,6 +82,11 @@ struct SendSheet: View {
                         .lineLimit(1...8)
                         .focused($focused)
                         .accessibilityIdentifier("composeField")
+                    if !voice.pictures.isEmpty { OutgoingRow().padding(.top, 14) }
+                    if misplaced {
+                        Note(text: "Images can go only to an agent that's already running.", color: Ink.warn)
+                            .padding(.top, 10).accessibilityIdentifier("picturesMisplaced")
+                    }
                     if !voice.text.isEmpty && !focused {
                         Note(text: "Tap the words to correct them.").padding(.top, 10)
                     }
@@ -108,6 +128,13 @@ struct SendSheet: View {
                 Button { voice.listen(to: voice.context, keepText: true) } label: { RoundIcon(symbol: "mic") }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Keep talking")
+                if voice.context != nil {
+                    Button { picking = true } label: { RoundIcon(symbol: "photo") }
+                        .buttonStyle(.plain)
+                        .disabled(voice.pictures.count >= OutgoingPicture.most)
+                        .accessibilityLabel("Add images")
+                        .accessibilityIdentifier("addPictures")
+                }
                 Button { Task { await send() } } label: {
                     if sending {
                         ProgressView().tint(Ink.inv)
@@ -117,7 +144,7 @@ struct SendSheet: View {
                 }
                 .buttonStyle(BigButtonStyle())
                 .clipShape(Capsule())
-                .disabled(chosen == nil || empty || sending || voice.retrying)
+                .disabled(chosen == nil || empty || sending || voice.retrying || misplaced)
                 .accessibilityIdentifier("composeSend")
             }
             .padding(.horizontal, 20)
@@ -127,8 +154,17 @@ struct SendSheet: View {
         .presentationDetents([.large])
         .presentationCornerRadius(28)
         .presentationBackground(Ink.sf)
-        .onAppear { if voice.text.isEmpty { focused = true } }
-        .task(id: voice.text) { await loadPreview() }
+        .modifier(AddPictures(shown: $picking) { note = $0 })
+        .onAppear {
+            if voice.picking {
+                voice.picking = false
+                picking = true
+            } else if voice.text.isEmpty {
+                focused = true
+            }
+        }
+        .task(id: outgoing) { await loadPreview() }
+        .onChange(of: voice.pictures) { requestId = UUID().uuidString }
     }
 
     private static func skillKey(_ t: Schemas.TargetView) -> String { AppModel.saidKey(for: t) }
@@ -210,7 +246,7 @@ struct SendSheet: View {
     /// Asks the hub where the text would go, after a short pause in typing.
     private func loadPreview() async {
         requestId = UUID().uuidString
-        let text = voice.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = outgoing
         guard !text.isEmpty, let hub = model.hub else {
             preview = nil
             routes = .init(options: [], suggested: nil)
@@ -248,16 +284,19 @@ struct SendSheet: View {
         guard let hub = model.hub, let chosen else { return }
         sending = true
         defer { sending = false }
-        let text = voice.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = outgoing
         do {
+            // The same picture gets the same name, so a second try sends the same message.
+            var images: [String] = []
+            if let machine { for p in voice.pictures { images.append(try await hub.putImage(p.data, machine: machine)) } }
             let r: Schemas.MessageResponse
             switch chosen.action {
             case .asPreviewed:
-                r = try await hub.message(text, requestId: requestId, current: current)
+                r = try await hub.message(text, requestId: requestId, current: current, images: images)
             case .start(let project):
                 r = try await hub.message(text, requestId: requestId, current: current, projectId: project)
             case .send(let target):
-                r = try await hub.message(text, requestId: requestId, current: current, target: target)
+                r = try await hub.message(text, requestId: requestId, current: current, target: target, images: images)
             }
             note = r.message
             switch r.outcome {

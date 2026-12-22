@@ -432,21 +432,69 @@ final class SwitchboardUITests: XCTestCase {
         for _ in 0..<12 where !(earlier.exists && earlier.isHittable) { feed.swipeDown(velocity: .fast) }
         earlier.tap()
         XCTAssertTrue(feed.staticTexts["add a search API"].waitForExistence(timeout: 10), app.debugDescription)
+        pictures(app, feed)
         jump.tap()
         XCTAssertTrue(jump.waitForNonExistence(timeout: 5))
-        app.buttons["messageBar"].tap()
+        // The bar's photo button opens the library over the message; the picture goes with the words.
+        app.buttons["agentPicture"].tap()
+        let photo = app.images.matching(NSPredicate(format: "label BEGINSWITH 'Photo'")).firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 20), app.debugDescription)
+        photo.tap()
+        let add = app.buttons["Add"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 5), app.debugDescription)
+        add.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["outgoing-0"].firstMatch.waitForExistence(timeout: 15), app.debugDescription)
         let field = app.descendants(matching: .any)["composeField"]
         XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
         field.typeText("add another example")
+        snapshot(app, "compose-picture")
         let send = app.buttons["composeSend"]
         XCTAssertTrue(send.waitForEnabled(timeout: 10))
         send.tap()
         let answer = feed.staticTexts["I added the example."]
         XCTAssertTrue(answer.waitForExistence(timeout: 6), "an outstanding poll must not delay the new turn")
         XCTAssertTrue(answer.isHittable, "the open page followed the reply")
+        XCTAssertEqual(feed.buttons.matching(identifier: "picture").count, 3, "the sent picture shows with its message")
+        sleep(2)
+        snapshot(app, "picture-sent")
         XCTAssertEqual(feed.staticTexts.matching(identifier: "add another example").count, 1)
         XCTAssertTrue(feed.staticTexts["add a search API"].exists, "the older page is still loaded")
         app.buttons["Summary"].tap()
+    }
+
+    /// A step's pictures stay on the Mac until they're turned on; then they show, and open full screen.
+    private func pictures(_ app: XCUIApplication, _ feed: XCUIElement) {
+        let show = feed.buttons["showPictures"]
+        XCTAssertTrue(show.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(show.label.hasPrefix("2 images"), show.label)
+        XCTAssertFalse(feed.buttons["picture"].exists, "off until asked for")
+        for _ in 0..<6 where !show.isHittable { feed.swipeUp(velocity: .slow) }
+        snapshot(app, "pictures-off")
+        show.tap()
+        let yes = app.buttons["Show images"]
+        XCTAssertTrue(yes.waitForExistence(timeout: 5), app.debugDescription)
+        snapshot(app, "pictures-ask")
+        yes.tap()
+        let first = feed.buttons.matching(identifier: "picture").firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 10), app.debugDescription)
+        sleep(3)
+        snapshot(app, "pictures-on")
+        first.tap()
+        let full = app.descendants(matching: .any)["pictureFull"].firstMatch
+        XCTAssertTrue(full.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(app.staticTexts["pictureCount"].label, "1 of 2")
+        snapshot(app, "picture-full")
+        full.doubleTap()
+        sleep(1)
+        snapshot(app, "picture-zoomed")
+        full.doubleTap()
+        sleep(1)
+        app.swipeLeft()
+        sleep(1)
+        XCTAssertEqual(app.staticTexts["pictureCount"].label, "2 of 2")
+        app.buttons["closePicture"].tap()
+        XCTAssertTrue(app.buttons["closePicture"].waitForNonExistence(timeout: 5))
     }
 
     /// A screenshot kept in the result bundle, for checking the design by eye.

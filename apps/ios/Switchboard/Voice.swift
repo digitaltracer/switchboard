@@ -23,6 +23,10 @@ final class Voice {
     private(set) var phase: Phase = .idle
     /// Who the words are for; nil lets the hub decide.
     private(set) var context: Schemas.TargetView?
+    /// Pictures to go with the words, ready to send.
+    var pictures: [OutgoingPicture] = []
+    /// The review opens with the photo picker up.
+    var picking = false
     /// Text kept from before this listen, plus everything finished.
     var text = ""
     /// What the recognizer hears now, not yet part of `text`.
@@ -94,7 +98,7 @@ final class Voice {
         dropRecording()
         notice = nil
         self.context = context
-        if !keepText { text = "" }
+        if !keepText { text = ""; pictures = [] }
         heard = ""
         error = nil
         level = 0
@@ -165,9 +169,10 @@ final class Voice {
         phase = .review
     }
 
-    func type(to context: Schemas.TargetView?) {
+    func type(to context: Schemas.TargetView?, picking: Bool = false) {
         cancel()
         self.context = context
+        self.picking = picking
         phase = .review
     }
 
@@ -183,6 +188,7 @@ final class Voice {
         if phase == .listening { changedAt = Date() }
         phase = .idle
         text = ""
+        pictures = []
         heard = ""
         level = 0
     }
@@ -194,6 +200,7 @@ final class Voice {
         dictating = false
         phase = .idle
         text = ""
+        pictures = []
         error = nil
     }
 
