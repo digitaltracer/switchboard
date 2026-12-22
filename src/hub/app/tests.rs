@@ -2764,3 +2764,135 @@ async fn quiet_spaces_folders_and_the_worktree_setting_reach_the_phone() {
     );
     assert!(s.get("branch").is_none());
 }
+
+#[tokio::test]
+async fn pictures_reach_a_paired_phone_whole_and_only_once_turned_on() {
+    let mut r = rig_advertising(
+        "",
+        vec![crate::proto::CAP_IMAGES.into(), crate::proto::CAP_HC.into()],
+    )
+    .await;
+    let (_, token) = r.pair(&Phone::new()).await;
+    let path = "/agents/image?machine_id=mac&agent=hc/web&image=10-0-ab";
+    let off = r.call("GET", path, Some(&token), None).await;
+    assert_eq!(off.status, StatusCode::FORBIDDEN, "{}", off.body);
+    assert_eq!(off.body["error"]["code"], "images_off");
+    assert_eq!(
+        r.call("GET", path, None, None).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+
+    let settings = "/settings/images";
+    let got = r.call("GET", settings, Some(&token), None).await;
+    assert_eq!(got.body, json!({"on": false}));
+    let on = Some(json!({"on": true}));
+    let put = r.call("PUT", settings, Some(&token), on).await;
+    assert_eq!(put.status, StatusCode::NO_CONTENT);
+
+    // A page lists it, and it comes back as it was, though it holds what looks like a key.
+    let data = format!("AKIA{}+tokenAA", "ABCDEFGHIJKLMNOP");
+    assert_eq!(data.len() % 4, 0, "no padding to compare");
+    let page = "/agents/transcript?machine_id=mac&agent=hc/web";
+    let call = r.call_later("GET", page, &token, Value::Null);
+    let req = r.req().await;
+    r.ok(
+        req.id,
+        json!({"start": 0, "end": 50, "items": [{"id": "t1", "kind": "tool", "text": "Read x.png", "done": true,
+            "images": [{"id": "10-0-ab", "media_type": "image/png", "bytes": 19, "width": 4, "height": 3}]}]}),
+    )
+    .await;
+    let item = call.await.unwrap().body["items"][0].clone();
+    assert_eq!(item["images"][0]["id"], "10-0-ab");
+    let call = r.call_later("GET", path, &token, Value::Null);
+    let req = r.req().await;
+    assert_eq!(
+        req.op,
+        Op::Image {
+            agent: "hc/web".into(),
+            id: "10-0-ab".into()
+        }
+    );
+    let sent = crate::runner::images::wire(&data);
+    r.ok(req.id, json!({"media_type": "image/png", "data": sent}))
+        .await;
+    let got = call.await.unwrap();
+    assert_eq!(got.status, StatusCode::OK, "{}", got.body);
+    assert_eq!(got.body["data"], data);
+
+    // No other front door gets one, on or not.
+    for caller in [Caller::new("mcp:test"), Caller::whatsapp()] {
+        let e = r
+            .svc
+            .agent_image(&caller, "mac", "hc/web", "10-0-ab")
+            .await
+            .unwrap_err();
+        assert_eq!(e.code(), "images_off");
+    }
+}
+
+#[tokio::test]
+async fn a_picture_goes_with_a_message_to_a_running_agent_only() {
+    let hc = crate::proto::CAP_HC.to_owned();
+    let old = rig_advertising("", vec![hc.clone()]).await;
+    let (_, token) = old.pair(&Phone::new()).await;
+    let put = "/machines/mac/images";
+    let picture = json!({"data": "iVBORw0KGgo="});
+    let got = old
+        .call("POST", put, Some(&token), Some(picture.clone()))
+        .await;
+    assert_eq!(got.body["error"]["code"], "runner_too_old", "{}", got.body);
+
+    let mut r = rig_advertising("", vec![hc, crate::proto::CAP_UPLOADS.into()]).await;
+    let (_, token) = r.pair(&Phone::new()).await;
+    assert_eq!(
+        r.call("POST", put, None, Some(picture.clone()))
+            .await
+            .status,
+        StatusCode::UNAUTHORIZED
+    );
+    let call = r.call_later("POST", put, &token, picture);
+    let req = r.req().await;
+    assert!(matches!(req.op, Op::PutImage { ref data } if data == "iVBORw0KGgo="));
+    r.ok(req.id, json!({"name": "ab-1x1.png"})).await;
+    assert_eq!(call.await.unwrap().body, json!({"name": "ab-1x1.png"}));
+    let e = r
+        .svc
+        .put_image(&Caller::whatsapp(), "mac", "iVBORw0KGgo=".into())
+        .await
+        .unwrap_err();
+    assert_eq!(e.code(), "bad_request");
+
+    let agent = json!({"machine_id": "mac", "agent": "hc/web"});
+    let message = |rid: &str, extra: Value| {
+        let mut m = json!({"text": "this looks off", "request_id": rid, "images": ["ab-1x1.png"]});
+        m.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        m
+    };
+    let start = message("rq-1", json!({"project_id": "switchboard"}));
+    let got = r.call("POST", "/messages", Some(&token), Some(start)).await;
+    assert_eq!(got.status, StatusCode::BAD_REQUEST, "{}", got.body);
+    assert!(r.svc.list().await.unwrap().is_empty(), "nothing started");
+
+    let send = message("rq-2", json!({"target": agent}));
+    let call = r.call_later("POST", "/messages", &token, send);
+    let mut req = r.req().await;
+    while !matches!(req.op, Op::PromptAgent { .. }) {
+        assert_eq!(req.op, Op::Agents);
+        let web = json!([{"name": "hc/web", "pane_id": "t1", "kind": "claude", "agent_status": "idle",
+            "session_id": null, "herdr_session": "hc"}]);
+        r.ok(req.id, web).await;
+        req = r.req().await;
+    }
+    let Op::PromptAgent { images, text, .. } = &req.op else {
+        unreachable!()
+    };
+    assert_eq!(
+        (text.as_str(), images),
+        ("this looks off", &vec!["ab-1x1.png".to_owned()])
+    );
+    r.ok(req.id, json!({"outcome": "sent"})).await;
+    let got = call.await.unwrap();
+    assert_eq!(got.body["outcome"], "sent", "{}", got.body);
+}

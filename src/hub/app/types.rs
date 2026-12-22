@@ -873,6 +873,79 @@ pub struct TranscriptItem {
     /// Who sent a `peer` message: the sending terminal's agent name, else its id.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
+    /// Pictures a tool returned, or a note's attached one, to fetch by id. Absent when there are
+    /// none, and from older hubs and runners.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[schema(required = false)]
+    pub images: Vec<ImageRef>,
+}
+
+/// A picture in a conversation, without its data.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ImageRef {
+    /// Opaque; for `GET /sessions/{id}/image` or `GET /agents/image`.
+    pub id: String,
+    pub media_type: String,
+    pub bytes: u64,
+    /// In pixels, when known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub width: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub height: Option<u32>,
+}
+
+/// A picture, not masked. Keep it in memory only.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ImageView {
+    /// `image/png`, `image/jpeg`, `image/gif` or `image/webp`.
+    pub media_type: String,
+    /// Base64.
+    pub data: String,
+}
+
+impl From<crate::hub::service::images::Image> for ImageView {
+    fn from(i: crate::hub::service::images::Image) -> Self {
+        Self {
+            media_type: i.media_type,
+            data: i.data,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct PutImageRequest {
+    /// Base64 of a PNG, JPEG, GIF or WebP of up to 700 KB.
+    pub data: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PutImageResponse {
+    /// For a message's `images`. The same picture gets the same name.
+    pub name: String,
+}
+
+/// Whether paired phones show pictures from agents, kept on the hub. Off by default.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct ImageSettingsView {
+    pub on: bool,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ImageQuery {
+    /// An `ImageRef`'s id.
+    pub image: String,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct AgentImageQuery {
+    pub machine_id: String,
+    pub agent: String,
+    /// An `ImageRef`'s id.
+    pub image: String,
 }
 
 impl From<TranscriptPage> for Transcript {
@@ -893,6 +966,17 @@ impl From<TranscriptPage> for Transcript {
                     removed: i.removed,
                     ends_turn: i.ends_turn,
                     from: i.from,
+                    images: i
+                        .images
+                        .into_iter()
+                        .map(|r| ImageRef {
+                            id: r.id,
+                            media_type: r.media_type,
+                            bytes: r.bytes,
+                            width: r.width,
+                            height: r.height,
+                        })
+                        .collect(),
                 })
                 .collect()
         };
@@ -1079,6 +1163,10 @@ pub struct MessageRequest {
     #[serde(default)]
     #[schema(nullable = false)]
     pub target: Option<TargetRef>,
+    /// Up to 4 names from `POST /machines/{id}/images` on the agent's machine. Only for a message
+    /// to a running agent, not one that starts a task.
+    #[serde(default)]
+    pub images: Vec<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]

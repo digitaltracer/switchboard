@@ -54,12 +54,14 @@ pub fn routes(state: AppState) -> Router {
         .route("/projects", get(list_projects))
         .route("/machines", get(list_machines))
         .route("/machines/{id}/start-options", get(get_start_options))
+        .route("/machines/{id}/images", post(put_image))
         .route("/sessions", get(list_sessions).post(start_session))
         .route("/sessions/{id}", get(get_session))
         .route("/sessions/{id}/output", get(get_output))
         .route("/sessions/{id}/changes", get(get_changes))
         .route("/sessions/{id}/diff", get(get_diff))
         .route("/sessions/{id}/transcript", get(get_transcript))
+        .route("/sessions/{id}/image", get(get_session_image))
         .route("/sessions/{id}/skills", get(get_skills))
         .route("/sessions/{id}/prompt", post(prompt_session))
         .route("/sessions/{id}/stop", post(stop_session))
@@ -85,6 +87,10 @@ pub fn routes(state: AppState) -> Router {
             get(get_away_settings).put(set_away_settings),
         )
         .route(
+            "/settings/images",
+            get(get_image_settings).put(set_image_settings),
+        )
+        .route(
             "/settings/worktrees",
             get(get_worktree_settings).put(set_worktree_settings),
         )
@@ -94,6 +100,7 @@ pub fn routes(state: AppState) -> Router {
         .route("/agents", get(list_agents))
         .route("/agents/output", get(get_agent_output))
         .route("/agents/transcript", get(get_agent_transcript))
+        .route("/agents/image", get(get_agent_image))
         .route("/agents/skills", get(get_agent_skills))
         .route("/agents/dialog", get(get_agent_dialog))
         .route("/agents/dialog/challenge", post(dialog_challenge))
@@ -146,7 +153,7 @@ impl AppError {
 fn status_for(code: &str) -> StatusCode {
     match code {
         "invalid_token" => StatusCode::UNAUTHORIZED,
-        "approve_not_allowed" => StatusCode::FORBIDDEN,
+        "approve_not_allowed" | "images_off" => StatusCode::FORBIDDEN,
         "unknown_session" | "unknown_approval" | "unknown_device" | "unknown_operation"
         | "unknown_attention" | "not_found" => StatusCode::NOT_FOUND,
         "session_not_running"
@@ -636,7 +643,15 @@ pub async fn post_message(
         (None, None) => st.svc.route(&req.text, current.as_ref()).await?,
     };
     Ok(Json(
-        follow(&st.svc, &d.caller(), r, &req.request_id, current).await?,
+        follow(
+            &st.svc,
+            &d.caller(),
+            r,
+            &req.request_id,
+            current,
+            &req.images,
+        )
+        .await?,
     ))
 }
 
@@ -761,7 +776,12 @@ async fn follow(
     r: Route,
     request_id: &str,
     current: Option<Target>,
+    images: &[String],
 ) -> Result<MessageResponse, AppError> {
+    // Dropping them would answer a question about a picture the agent never saw.
+    if !images.is_empty() && !matches!(r, Route::Send { .. }) {
+        return Err(bad("pictures can go only to a running agent"));
+    }
     Ok(match r {
         Route::Start {
             project_id,
@@ -805,7 +825,10 @@ async fn follow(
         }
         Route::Send { target, text } => match &target {
             Target::Session { id, label, .. } => {
-                match svc.prompt(caller, id, &text, Some(request_id)).await {
+                match svc
+                    .prompt_with(caller, id, &text, images, Some(request_id))
+                    .await
+                {
                     Ok(_) => reply("sent", format!("Sent to {label}."), Some(&target)),
                     Err(HubError::NotRunning { .. } | HubError::UnknownSession(_)) => {
                         reply("refused", format!("{label} isn't running any more."), None)
@@ -821,7 +844,10 @@ async fn follow(
                 }
             }
             Target::Agent { machine, name } => {
-                match svc.prompt_agent(caller, machine, name, &text).await? {
+                match svc
+                    .prompt_agent_with(caller, machine, name, &text, images)
+                    .await?
+                {
                     AgentPromptOutcome::Sent => {
                         reply("sent", format!("Sent to {name}."), Some(&target))
                     }
@@ -1413,6 +1439,85 @@ pub async fn set_away_settings(
     };
     st.svc.set_away_settings(&d.caller(), s).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(post, path = "/app/v1/machines/{id}/images", tag = "messages",
+    security(("device_token" = [])), params(("id" = String, Path)), request_body = PutImageRequest,
+    responses((status = 200, description = "OK", body = PutImageResponse), (status = 400, description = "Not a picture, or too large", body = ApiError),
+              (status = 409, description = "Its runner is too old", body = ApiError), (status = 503, description = "Machine offline", body = ApiError)))]
+/// Keeps a picture on an agent's machine for a week, for a message to carry.
+pub async fn put_image(
+    State(st): State<AppState>,
+    d: DeviceAuth,
+    Path(id): Path<String>,
+    Json(req): Json<PutImageRequest>,
+) -> ApiResult<PutImageResponse> {
+    let name = st.svc.put_image(&d.caller(), &id, req.data).await?;
+    Ok(Json(PutImageResponse { name }))
+}
+
+#[utoipa::path(get, path = "/app/v1/settings/images", tag = "devices",
+    security(("device_token" = [])), responses((status = 200, description = "OK", body = ImageSettingsView)))]
+pub async fn get_image_settings(
+    State(st): State<AppState>,
+    _d: DeviceAuth,
+) -> ApiResult<ImageSettingsView> {
+    Ok(Json(ImageSettingsView {
+        on: st.svc.images_on().await?,
+    }))
+}
+
+#[utoipa::path(put, path = "/app/v1/settings/images", tag = "devices",
+    security(("device_token" = [])), request_body = ImageSettingsView,
+    responses((status = 204, description = "Done")))]
+/// Lets every paired phone show pictures from agents. They can't be masked.
+pub async fn set_image_settings(
+    State(st): State<AppState>,
+    d: DeviceAuth,
+    Json(req): Json<ImageSettingsView>,
+) -> Result<StatusCode, AppError> {
+    st.svc.set_images_on(&d.caller(), req.on).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// A picture's response, which nothing on the way may keep.
+type Uncached = ([(header::HeaderName, &'static str); 1], Json<ImageView>);
+
+fn uncached(i: service::images::Image) -> Uncached {
+    ([(header::CACHE_CONTROL, "no-store")], Json(i.into()))
+}
+
+#[utoipa::path(get, path = "/app/v1/sessions/{id}/image", tag = "sessions",
+    security(("device_token" = [])), params(("id" = String, Path), ImageQuery),
+    responses((status = 200, description = "OK", body = ImageView), (status = 403, description = "Pictures are off (`images_off`)", body = ApiError),
+              (status = 404, description = "No longer in the agent's log", body = ApiError), (status = 503, description = "Machine offline", body = ApiError)))]
+/// One picture from the session's conversation, not masked.
+pub async fn get_session_image(
+    State(st): State<AppState>,
+    d: DeviceAuth,
+    Path(id): Path<String>,
+    Query(q): Query<ImageQuery>,
+) -> Result<Uncached, AppError> {
+    Ok(uncached(
+        st.svc.session_image(&d.caller(), &id, &q.image).await?,
+    ))
+}
+
+#[utoipa::path(get, path = "/app/v1/agents/image", tag = "agents",
+    security(("device_token" = [])), params(AgentImageQuery),
+    responses((status = 200, description = "OK", body = ImageView), (status = 403, description = "Pictures are off (`images_off`)", body = ApiError),
+              (status = 404, description = "No longer in the agent's log", body = ApiError), (status = 503, description = "Machine offline", body = ApiError)))]
+/// As `/sessions/{id}/image`, for an agent Switchboard didn't start.
+pub async fn get_agent_image(
+    State(st): State<AppState>,
+    d: DeviceAuth,
+    Query(q): Query<AgentImageQuery>,
+) -> Result<Uncached, AppError> {
+    let i = st
+        .svc
+        .agent_image(&d.caller(), &q.machine_id, &q.agent, &q.image)
+        .await?;
+    Ok(uncached(i))
 }
 
 #[utoipa::path(get, path = "/app/v1/settings/worktrees", tag = "devices",

@@ -201,6 +201,9 @@ pub enum HubError {
     NotRunning { id: String, lifecycle: Lifecycle },
     #[error("bad request: {0}")]
     BadRequest(String),
+    /// The owner hasn't turned pictures on, or the caller isn't a paired phone.
+    #[error("pictures from agents are off; turn them on in the app's Settings")]
+    ImagesOff,
     #[error("too many screen reads in flight; retry shortly")]
     Busy,
     /// A signed approval's challenge was unknown, used, expired or for another device or approval.
@@ -241,6 +244,7 @@ impl HubError {
             HubError::ApproveNotAllowed(_) => "approve_not_allowed".into(),
             HubError::NotRunning { .. } => "session_not_running".into(),
             HubError::BadRequest(_) => "bad_request".into(),
+            HubError::ImagesOff => "images_off".into(),
             HubError::Busy => "busy".into(),
             HubError::InvalidChallenge => "invalid_challenge".into(),
             HubError::RequestIdReused(_) => "request_id_reused".into(),
@@ -1369,7 +1373,24 @@ impl SessionService {
         text: &str,
         request_id: Option<&str>,
     ) -> Result<PromptResult, HubError> {
-        let fp = fingerprint(&json!({ "session_id": session_id, "text": text }));
+        self.prompt_with(caller, session_id, text, &[], request_id)
+            .await
+    }
+
+    /// As `prompt`, with pictures `put_image` kept on the session's machine.
+    pub async fn prompt_with(
+        self: &Arc<Self>,
+        caller: &Caller,
+        session_id: &str,
+        text: &str,
+        images: &[String],
+        request_id: Option<&str>,
+    ) -> Result<PromptResult, HubError> {
+        let mut args = json!({ "session_id": session_id, "text": text });
+        if !images.is_empty() {
+            args["images"] = json!(images);
+        }
+        let fp = fingerprint(&args);
         if let Some(v) = self.replayed(request_id, KIND_PROMPT, &fp).await? {
             return from_recorded(v);
         }
@@ -1383,6 +1404,7 @@ impl SessionService {
         if text.trim().is_empty() {
             return Err(HubError::BadRequest("prompt is empty".into()));
         }
+        self.can_take(&s.machine_id, images)?;
         let op_id = match self
             .begin(request_id, KIND_PROMPT, &fp, Some(session_id))
             .await?
@@ -1394,13 +1416,13 @@ impl SessionService {
             &caller.actor,
             Some(session_id),
             "prompt",
-            json!({ "text": text, "operation_id": op_id }),
+            json!({ "text": text, "images": images.len(), "operation_id": op_id }),
         )
         .await?;
         let op = Op::Prompt {
             session_id: session_id.to_owned(),
             text: text.to_owned(),
-            images: vec![],
+            images: images.to_vec(),
         };
         let v = match self.runners.call(&s.machine_id, op, CALL_TIMEOUT).await {
             Ok(v) => v,
@@ -1982,21 +2004,35 @@ impl SessionService {
         agent: &str,
         text: &str,
     ) -> Result<AgentPromptOutcome, HubError> {
+        self.prompt_agent_with(caller, machine, agent, text, &[])
+            .await
+    }
+
+    /// As `prompt_agent`, with pictures `put_image` kept on its machine.
+    pub async fn prompt_agent_with(
+        &self,
+        caller: &Caller,
+        machine: &str,
+        agent: &str,
+        text: &str,
+        images: &[String],
+    ) -> Result<AgentPromptOutcome, HubError> {
         self.known_machine(machine)?;
         if text.trim().is_empty() {
             return Err(HubError::BadRequest("prompt is empty".into()));
         }
+        self.can_take(machine, images)?;
         self.audit(
             &caller.actor,
             None,
             "agent_prompt",
-            json!({ "machine_id": machine, "agent": agent, "text": text }),
+            json!({ "machine_id": machine, "agent": agent, "text": text, "images": images.len() }),
         )
         .await?;
         let op = Op::PromptAgent {
             agent: agent.to_owned(),
             text: text.to_owned(),
-            images: vec![],
+            images: images.to_vec(),
         };
         let v = self
             .runners
@@ -4231,6 +4267,8 @@ async fn approval_now(svc: &SessionService, id: &str) -> Result<ApprovalRecord, 
 
 #[path = "away.rs"]
 pub mod away;
+#[path = "images.rs"]
+pub mod images;
 #[path = "places.rs"]
 pub mod places;
 

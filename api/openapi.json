@@ -2153,6 +2153,292 @@
         ]
       }
     },
+    "/app/v1/settings/images": {
+      "get": {
+        "tags": [
+          "devices"
+        ],
+        "operationId": "get_image_settings",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImageSettingsView"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "device_token": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "Lets every paired phone show pictures from agents. They can't be masked.",
+        "operationId": "set_image_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImageSettingsView"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Done"
+          }
+        },
+        "security": [
+          {
+            "device_token": []
+          }
+        ]
+      }
+    },
+    "/app/v1/sessions/{id}/image": {
+      "get": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "One picture from the session's conversation, not masked.",
+        "operationId": "get_session_image",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "image",
+            "in": "query",
+            "description": "An `ImageRef`'s id.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImageView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Pictures are off (`images_off`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No longer in the agent's log",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Machine offline",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "device_token": []
+          }
+        ]
+      }
+    },
+    "/app/v1/agents/image": {
+      "get": {
+        "tags": [
+          "agents"
+        ],
+        "summary": "As `/sessions/{id}/image`, for an agent Switchboard didn't start.",
+        "operationId": "get_agent_image",
+        "parameters": [
+          {
+            "name": "machine_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "agent",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "image",
+            "in": "query",
+            "description": "An `ImageRef`'s id.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImageView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Pictures are off (`images_off`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No longer in the agent's log",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Machine offline",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "device_token": []
+          }
+        ]
+      }
+    },
+    "/app/v1/machines/{id}/images": {
+      "post": {
+        "tags": [
+          "messages"
+        ],
+        "summary": "Keeps a picture on an agent's machine for a week, for a message to carry.",
+        "operationId": "put_image",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutImageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PutImageResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a picture, or too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Its runner is too old",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Machine offline",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "device_token": []
+          }
+        ]
+      }
+    },
     "/app/v1/messages": {
       "post": {
         "tags": [
@@ -4170,6 +4456,70 @@
           }
         }
       },
+      "ImageRef": {
+        "type": "object",
+        "description": "A picture in a conversation, without its data.",
+        "required": [
+          "id",
+          "media_type",
+          "bytes"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Opaque; for `GET /sessions/{id}/image` or `GET /agents/image`."
+          },
+          "media_type": {
+            "type": "string"
+          },
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "width": {
+            "type": "integer",
+            "format": "int32",
+            "description": "In pixels, when known.",
+            "minimum": 0
+          },
+          "height": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "ImageSettingsView": {
+        "type": "object",
+        "description": "Whether paired phones show pictures from agents, kept on the hub. Off by default.",
+        "required": [
+          "on"
+        ],
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ImageView": {
+        "type": "object",
+        "description": "A picture, not masked. Keep it in memory only.",
+        "required": [
+          "media_type",
+          "data"
+        ],
+        "properties": {
+          "media_type": {
+            "type": "string",
+            "description": "`image/png`, `image/jpeg`, `image/gif` or `image/webp`."
+          },
+          "data": {
+            "type": "string",
+            "description": "Base64."
+          }
+        }
+      },
       "LiveBoardView": {
         "type": "object",
         "required": [
@@ -4436,6 +4786,13 @@
           "target": {
             "$ref": "#/components/schemas/TargetRef",
             "description": "Answers a `choose_target`: send to this one."
+          },
+          "images": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Up to 4 names from `POST /machines/{id}/images` on the agent's machine. Only for a message\nto a running agent, not one that starts a task."
           }
         }
       },
@@ -4787,6 +5144,30 @@
           "provider": {
             "$ref": "#/components/schemas/PushProviderKind",
             "description": "Which service the token is for; Apple's when absent."
+          }
+        }
+      },
+      "PutImageRequest": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "string",
+            "description": "Base64 of a PNG, JPEG, GIF or WebP of up to 700 KB."
+          }
+        }
+      },
+      "PutImageResponse": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "For a message's `images`. The same picture gets the same name."
           }
         }
       },
@@ -5619,6 +6000,13 @@
               "null"
             ],
             "description": "Who sent a `peer` message: the sending terminal's agent name, else its id."
+          },
+          "images": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImageRef"
+            },
+            "description": "Pictures a tool returned, or a note's attached one, to fetch by id. Absent when there are\nnone, and from older hubs and runners."
           }
         }
       },
